@@ -1,7 +1,17 @@
 import qs from 'qs';
 import { Config } from '../utils/config';
 import { checkEnvVars, checkStatus } from '../utils/errorHandling';
-import { Episode, EpisodeQuery, School, SchoolQuery, StrapiQuery, TagQuery } from './types';
+import {
+  Episode,
+  EpisodeQuery,
+  HeroConfig,
+  HeroMediaUrls,
+  NetworkStats,
+  School,
+  SchoolQuery,
+  StrapiQuery,
+  TagQuery,
+} from './types';
 
 
 
@@ -202,19 +212,19 @@ export const strapiFetch = async (
 
   const fetchedData = await localFetch(queryPages);
 
+  const pagination = fetchedData?.meta?.pagination;
   if (
     allPages &&
-    fetchedData?.pagination?.page < fetchedData?.pagination?.pages
+    pagination &&
+    pagination.page < pagination.pageCount
   ) {
-    // get all the episodes from Strapi API in parallel using Promise.all and the number of pages of episodes to get from Strapi API to get from Strapi API
-    const pageCount = fetchedData?.meta.pagination?.pageCount;
+    // get all the episodes from Strapi API in parallel using Promise.all
+    const pageCount = pagination.pageCount;
 
     // Get the other pages of data in parallel if there are any
     const promises = [];
     for (let i = 2; i <= pageCount; i++) {
-      queryPages['pagination[page]'] = i;
-      const response = localFetch(queryPages);
-      promises.push(response);
+      promises.push(localFetch({ ...queryPages, 'pagination[page]': i }));
     }
     // wait for all the promises to resolve
     if (promises.length > 0) {
@@ -227,18 +237,110 @@ export const strapiFetch = async (
   return fetchedData;
 };
 
+const HERO_SECTION_KEYS = ['home_page', 'podcasts', 'blog', 'chi_siamo', 'cerca'] as const;
+
+let heroConfigPromise: Promise<HeroConfig> | null = null;
+
+/** Resolve a Strapi relative media path into a full URL. */
+export const resolveStrapiMediaUrl = (url?: string | null): string | undefined => {
+  if (!url) return undefined;
+  if (url.startsWith('http://') || url.startsWith('https://')) {
+    return url;
+  }
+  const base = Config.STRAPI_URL_BASE ?? 'https://api.webe.radio';
+  return `${base}${url.startsWith('/') ? '' : '/'}${url}`;
+};
+
+/** Clear cached hero configuration (mainly for testing or forced reloads). */
+export const clearHeroConfigCache = () => {
+  heroConfigPromise = null;
+};
+
+/**
+ * Fetch Strapi v5 `/api/hero-image` component media URLs and optional active announcement,
+ * caching the in-flight/resolved promise at module level.
+ */
+export const fetchHeroConfig = async (forceRefresh = false): Promise<HeroConfig> => {
+  if (!forceRefresh && heroConfigPromise) {
+    return heroConfigPromise;
+  }
+
+  const request = (async (): Promise<HeroConfig> => {
+    const query: StrapiQuery = {
+      populate: {
+        home_page: { populate: '*' },
+        podcasts: { populate: '*' },
+        blog: { populate: '*' },
+        chi_siamo: { populate: '*' },
+        cerca: { populate: '*' },
+        home_announcement: true,
+      },
+    };
+
+    const result = await strapiFetch('/api/hero-image', query);
+    const data = result?.data ?? {};
+
+    const images: HeroMediaUrls = {};
+    for (const key of HERO_SECTION_KEYS) {
+      const section = data?.[key];
+      const media = section?.image ?? section;
+      const rawUrl =
+        media?.formats?.medium?.url ??
+        media?.formats?.small?.url ??
+        media?.url;
+      const resolved = resolveStrapiMediaUrl(rawUrl);
+      if (resolved) {
+        images[key] = resolved;
+      }
+    }
+
+    const rawAnnouncement = data?.home_announcement;
+    const announcement =
+      rawAnnouncement && rawAnnouncement.active
+        ? {
+            active: true,
+            eyebrow: rawAnnouncement.eyebrow ?? null,
+            title: rawAnnouncement.title ?? null,
+            text: rawAnnouncement.text ?? null,
+            link_label: rawAnnouncement.link_label ?? null,
+            link_url: rawAnnouncement.link_url ?? null,
+          }
+        : null;
+
+    return { images, announcement };
+  })().catch((err) => {
+    heroConfigPromise = null;
+    throw err;
+  });
+
+  heroConfigPromise = request;
+  return request;
+};
+
 // fetch Hero Image from Strapi
 export const heroImageFetch = async (heroImageId: string) => {
-  const queryHeroImage: StrapiQuery = {
-    populate: {},
-  };
-  (queryHeroImage.populate as Record<string, unknown>)[heroImageId] = {
-    fields: ['url'],
+  const { images } = await fetchHeroConfig();
+  return images[heroImageId as keyof HeroMediaUrls];
+};
+
+/** Fetch lightweight total counts for schools, podcasts, and episodes. */
+export const fetchNetworkStats = async (): Promise<NetworkStats> => {
+  const countQuery: StrapiQuery = {
+    'pagination[pageSize]': 1,
+    fields: ['id'],
   };
 
-  const result = await strapiFetch('/api/hero-image', queryHeroImage);
-  let heroImage = result?.data?.[heroImageId]?.url;
-  return heroImage;
+  const [schoolsRes, podcastsRes, episodesRes] = await Promise.all([
+    strapiFetch('/api/schools', countQuery),
+    strapiFetch('/api/podcasts', countQuery),
+    strapiFetch('/api/episodes', countQuery),
+  ]);
+
+  return {
+    schools: schoolsRes?.meta?.pagination?.total ?? schoolsRes?.data?.length ?? 0,
+    podcasts: podcastsRes?.meta?.pagination?.total ?? podcastsRes?.data?.length ?? 0,
+    episodes: episodesRes?.meta?.pagination?.total ?? episodesRes?.data?.length ?? 0,
+  };
 };
 
 // schoolsFetchAllSlugs fetches all schools slugs
@@ -248,7 +350,10 @@ export const schoolsFetchAllBasic = async () => {
     fields: ['name', 'slug', 'short_name', 'description', 'sort_order'],
     populate: {
       logo: {
-        fields: ['url', 'caption'],
+        fields: ['url', 'caption', 'ext'],
+      },
+      image: {
+        fields: ['url', 'ext'],
       },
     },
   };

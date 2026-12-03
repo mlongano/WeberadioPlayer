@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo } from 'react';
-import { Platform, ScrollView, StyleSheet } from 'react-native';
-import { useTheme, Button } from 'react-native-paper';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Image, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { useTheme, Button, Text } from 'react-native-paper';
+import { useRouter } from 'expo-router';
+import * as Linking from 'expo-linking';
 import TrackPlayer, { Event } from 'react-native-track-player';
 
 import AlbumArt from '@/src/components/AlbumArt';
@@ -15,10 +17,15 @@ import { useRadioPlayer } from '@/src/hooks/useRadioPlayer';
 import { Config } from '@/src/utils/config';
 import { AudioSource } from '@/src/services/AudioManager';
 import { icecastMetadataService } from '@/src/services/IcecastMetadataService';
+import { fetchHeroConfig, schoolsFetchAllBasic } from '@/src/api/fetch';
+import { HeroConfig, SchoolQuery } from '@/src/api/types';
 
 export default function App(): React.JSX.Element {
   const theme = useTheme();
+  const router = useRouter();
   const { songMetadata, cover } = useSongMetadata();
+  const [heroConfig, setHeroConfig] = useState<HeroConfig | null>(null);
+  const [schools, setSchools] = useState<SchoolQuery[]>([]);
 
   const {
     isPlaying,
@@ -29,15 +36,60 @@ export default function App(): React.JSX.Element {
     playRadio
   } = useRadioPlayer();
 
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      const [heroRes, schoolsRes] = await Promise.allSettled([
+        fetchHeroConfig(),
+        schoolsFetchAllBasic(),
+      ]);
+      if (!mounted) return;
+      if (heroRes.status === 'fulfilled') {
+        setHeroConfig(heroRes.value);
+      }
+      if (schoolsRes.status === 'fulfilled' && Array.isArray(schoolsRes.value)) {
+        setSchools(schoolsRes.value);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const isUsingDefaultCover =
+    !songMetadata.coverUrl ||
+    songMetadata.coverUrl === 'https://webe.radio/images/logo-light.png' ||
+    songMetadata.coverUrl === 'https://webe.radio/images/logo-dark.png';
+  const radioArtwork = isUsingDefaultCover
+    ? (heroConfig?.images.home_page || cover)
+    : cover;
+  const displayArtwork =
+    currentSource?.type === 'podcast' || currentSource?.type === 'episode'
+      ? (currentSource.artwork || cover)
+      : radioArtwork;
+
   // Define streams using Config
   const webeRadioStream: AudioSource = {
     id: 'webe-radio-stream',
     url: Config.WEBE_STREAM_URL,
     title: songMetadata.title || 'WeBe Radio',
     artist: songMetadata.artist || 'WeBe Radio',
-    artwork: cover,
+    artwork: radioArtwork,
     type: 'radio',
   };
+
+  const teaserSchools = useMemo(() => {
+    if (schools.length <= 3) return schools;
+    const mid = Math.floor(schools.length / 2);
+    return [schools[0], schools[mid], schools[schools.length - 1]];
+  }, [schools]);
+
+  const announcement = heroConfig?.announcement;
+  const announcementUrl = announcement?.link_url
+    ? (announcement.link_url.startsWith('http')
+        ? announcement.link_url
+        : `https://webe.radio${announcement.link_url.startsWith('/') ? '' : '/'}${announcement.link_url}`)
+    : null;
 
   // Setup ICY metadata listener for Android
   useEffect(() => {
@@ -87,10 +139,114 @@ export default function App(): React.JSX.Element {
       flex: 1,
       backgroundColor: theme.colors.background,
     },
-  }), [theme.colors.background]);
+    announcementCard: {
+      marginHorizontal: 16,
+      marginTop: 12,
+      padding: 12,
+      borderRadius: 14,
+      backgroundColor: theme.colors.secondaryContainer,
+      borderWidth: 1,
+      borderColor: theme.colors.outlineVariant,
+    },
+    announcementEyebrow: {
+      fontSize: 11,
+      fontWeight: '700',
+      textTransform: 'uppercase',
+      letterSpacing: 0.6,
+      color: theme.colors.primary,
+    },
+    announcementTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: theme.colors.onSecondaryContainer,
+      marginTop: 2,
+    },
+    announcementText: {
+      fontSize: 12,
+      color: theme.colors.onSecondaryContainer,
+      opacity: 0.88,
+      marginTop: 3,
+      lineHeight: 17,
+    },
+    announcementCta: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: theme.colors.primary,
+      marginTop: 6,
+    },
+    networkTeaser: {
+      marginHorizontal: 20,
+      marginTop: 16,
+      marginBottom: 24,
+      padding: 12,
+      borderRadius: 14,
+      backgroundColor: theme.colors.surfaceVariant,
+      borderWidth: 1,
+      borderColor: theme.colors.outlineVariant,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    teaserTextWrap: {
+      flex: 1,
+      paddingRight: 10,
+    },
+    teaserTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: theme.colors.onSurfaceVariant,
+    },
+    teaserSubtitle: {
+      fontSize: 12,
+      color: theme.colors.primary,
+      marginTop: 2,
+    },
+    teaserAvatars: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    teaserAvatar: {
+      width: 28,
+      height: 28,
+      borderRadius: 6,
+      borderWidth: 1.5,
+      borderColor: theme.colors.background,
+      backgroundColor: theme.colors.primaryContainer,
+    },
+    teaserAvatarOverlap: {
+      marginLeft: -8,
+    },
+  }), [theme]);
 
   return (
     <ScrollView style={styles.container}>
+      {announcement?.active && announcement.title ? (
+        <TouchableOpacity
+          style={styles.announcementCard}
+          activeOpacity={announcementUrl ? 0.75 : 1}
+          disabled={!announcementUrl}
+          onPress={() => {
+            if (announcementUrl) {
+              Linking.openURL(announcementUrl);
+            }
+          }}
+          accessibilityRole={announcementUrl ? 'link' : 'text'}
+          accessibilityLabel={`${announcement.eyebrow ?? ''} ${announcement.title}. ${announcement.text ?? ''}`}
+        >
+          {announcement.eyebrow ? (
+            <Text style={styles.announcementEyebrow}>{announcement.eyebrow}</Text>
+          ) : null}
+          <Text style={styles.announcementTitle}>{announcement.title}</Text>
+          {announcement.text ? (
+            <Text style={styles.announcementText}>{announcement.text}</Text>
+          ) : null}
+          {announcementUrl ? (
+            <Text style={styles.announcementCta}>
+              {announcement.link_label || 'Scopri di più'} →
+            </Text>
+          ) : null}
+        </TouchableOpacity>
+      ) : null}
       <Header
         ascoltatori={songMetadata?.listeners || 0}
         color={theme.colors.primary}
@@ -109,7 +265,7 @@ export default function App(): React.JSX.Element {
         onPressPause={togglePlay}
         theme={theme}
       />
-      <AlbumArt url={(currentSource?.type === 'podcast' || currentSource?.type === 'episode') ? (currentSource.artwork || cover) : cover} />
+      <AlbumArt url={displayArtwork} />
       <TrackDetails
         title={(currentSource?.type === 'podcast' || currentSource?.type === 'episode') ? currentSource.title : (songMetadata.title || 'WeBe Radio')}
         artist={(currentSource?.type === 'podcast' || currentSource?.type === 'episode') ? currentSource.artist : (songMetadata.artist || 'WeBe Radio')}
@@ -136,6 +292,31 @@ export default function App(): React.JSX.Element {
           Torna alla diretta
         </Button>
       )}
+
+      <TouchableOpacity
+        style={styles.networkTeaser}
+        onPress={() => router.push('/about')}
+        accessibilityRole="button"
+        accessibilityLabel="Scopri la rete delle scuole di WeBe Radio"
+      >
+        <View style={styles.teaserTextWrap}>
+          <Text style={styles.teaserTitle}>
+            {schools.length > 0 ? `La rete WeBe · ${schools.length} scuole` : 'La rete WeBe Radio'}
+          </Text>
+          <Text style={styles.teaserSubtitle}>Scopri gli istituti e il progetto →</Text>
+        </View>
+        {teaserSchools.length > 0 ? (
+          <View style={styles.teaserAvatars}>
+            {teaserSchools.map((school, idx) => (
+              <Image
+                key={school.slug}
+                source={{ uri: `https://webe.radio/images/${school.slug}-Quadrato.jpg` }}
+                style={[styles.teaserAvatar, idx > 0 ? styles.teaserAvatarOverlap : undefined]}
+              />
+            ))}
+          </View>
+        ) : null}
+      </TouchableOpacity>
 
       <HiddenAudioPlayer />
     </ScrollView>

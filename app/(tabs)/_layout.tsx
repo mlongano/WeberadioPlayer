@@ -38,7 +38,10 @@ export default function TabLayout() {
           ),
           headerRight: () => (
             <Link href="/about" asChild>
-              <Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Informazioni sull'app"
+              >
                 {({ pressed }) => (
                   <FontAwesome
                     name="info-circle"

@@ -146,7 +146,7 @@ export default function EpisodeCard({
         icon={isPlaying ? 'pause' : 'play'}
         accessibilityLabel={isPlaying ? `Metti in pausa ${title}` : `Riproduci ${title}`}
       >
-        Play
+        {isPlaying ? 'Pausa' : 'Play'}
       </Button>
       <Text style={styles.titlePodcast} variant="titleMedium">
         {title}

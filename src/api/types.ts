@@ -23,6 +23,18 @@ export type SchoolQuery = {
   short_name: string;
   slug: string;
   description?: string;
+  sort_order?: number;
+  logo?: {
+    id?: number;
+    url: string;
+    caption?: string | null;
+    ext?: string;
+  } | null;
+  image?: {
+    id?: number;
+    url: string;
+    ext?: string;
+  } | null;
 };
 
 type PodcastQuery = {
@@ -137,4 +149,32 @@ export interface SchoolLastEpisode {
     description?: string;
   };
   episode: EpisodeQuery | null;
+}
+
+export interface HomeAnnouncement {
+  active: boolean;
+  eyebrow?: string | null;
+  title?: string | null;
+  text?: string | null;
+  link_label?: string | null;
+  link_url?: string | null;
+}
+
+export interface HeroMediaUrls {
+  home_page?: string;
+  podcasts?: string;
+  blog?: string;
+  chi_siamo?: string;
+  cerca?: string;
+}
+
+export interface HeroConfig {
+  images: HeroMediaUrls;
+  announcement: HomeAnnouncement | null;
+}
+
+export interface NetworkStats {
+  schools: number;
+  podcasts: number;
+  episodes: number;
 }

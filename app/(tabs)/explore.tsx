@@ -34,16 +34,21 @@ type Episode = {
 const ExploreScreen: React.FC = () => {
   const [episodes, setEpisodes] = useState<EpisodeQuery[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<FlatList>(null);
-  const [contentVerticalOffset, setContentVerticalOffset] = useState(0);
+  const [showScrollTop, setShowScrollTop] = useState(false);
   const CONTENT_OFFSET_THRESHOLD = 300;
   const colorScheme = useColorScheme();
 
   const router = useRouter();
 
-  const fetchEpisodes = useCallback(async () => {
-    setLoading(true);
+  const fetchEpisodes = useCallback(async (isRefresh = false) => {
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const query = {
@@ -56,15 +61,34 @@ const ExploreScreen: React.FC = () => {
       console.error(err);
       setError('Impossibile caricare gli episodi.');
     } finally {
-      setLoading(false);
+      if (isRefresh) {
+        setRefreshing(false);
+      } else {
+        setLoading(false);
+      }
     }
   }, []);
+
+  const handleRefresh = useCallback(() => {
+    fetchEpisodes(true);
+  }, [fetchEpisodes]);
+
+  const handleRetry = useCallback(() => {
+    fetchEpisodes(false);
+  }, [fetchEpisodes]);
 
   useEffect(() => {
     fetchEpisodes();
   }, [fetchEpisodes]);
 
   const theme = useTheme();
+  const markdownStyle = useMemo(() => ({
+    body: {
+      backgroundColor: theme.colors.background,
+      color: theme.colors.onBackground,
+      fontSize: 14,
+    },
+  }), [theme.colors.background, theme.colors.onBackground]);
   const styles = useMemo(() => StyleSheet.create({
     scrollTopButton: {
       position: 'absolute',
@@ -139,14 +163,7 @@ const ExploreScreen: React.FC = () => {
             variant="headlineSmall">
             {flatEpisode.title}
           </Text>
-          <Markdown
-            style={{
-              body: {
-                backgroundColor: theme.colors.background,
-                color: theme.colors.onBackground,
-                fontSize: 14,
-              },
-            }}>
+          <Markdown style={markdownStyle}>
             {flatEpisode.description ?? ''}
           </Markdown>
         </Card.Content>
@@ -169,14 +186,14 @@ const ExploreScreen: React.FC = () => {
         </Card.Actions>
       </Card>
     );
-  }, [router, theme.colors.primary, theme.colors.onPrimary, theme.colors.background, theme.colors.onBackground]);
+  }, [router, theme.colors.primary, theme.colors.onPrimary, markdownStyle]);
 
   if (loading) {
     return <LoadingSpinner />;
   }
 
   if (error) {
-    return <ErrorMessage message={error} onRetry={fetchEpisodes} />;
+    return <ErrorMessage message={error} onRetry={handleRetry} />;
   }
 
   return (
@@ -197,8 +214,11 @@ const ExploreScreen: React.FC = () => {
             renderItem={renderItem}
             keyExtractor={item => item.id.toString()}
             ref={listRef}
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
             onScroll={event => {
-              setContentVerticalOffset(event.nativeEvent.contentOffset.y);
+              const shouldShow = event.nativeEvent.contentOffset.y > CONTENT_OFFSET_THRESHOLD;
+              setShowScrollTop(prev => (prev === shouldShow ? prev : shouldShow));
             }}
           />
         ) : (
@@ -210,7 +230,7 @@ const ExploreScreen: React.FC = () => {
             />
           </View>
         )}
-        {contentVerticalOffset > CONTENT_OFFSET_THRESHOLD && (
+        {showScrollTop && (
           <IconButton
             icon="arrow-up-bold-circle"
             iconColor={Colors[colorScheme].tint}
@@ -218,7 +238,7 @@ const ExploreScreen: React.FC = () => {
             // previously configured Icon props
             style={styles.scrollTopButton}
             onPress={() => {
-              listRef.current!.scrollToOffset({ offset: 0, animated: true });
+              listRef.current?.scrollToOffset({ offset: 0, animated: true });
             }}
             accessibilityLabel="Torna in cima alla lista"
           />

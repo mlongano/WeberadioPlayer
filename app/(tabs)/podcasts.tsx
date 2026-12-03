@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { StyleSheet, ScrollView, Platform } from 'react-native';
+import { StyleSheet, ScrollView, Platform, RefreshControl, View, Image } from 'react-native';
 import { Button, Card, Text, useTheme } from 'react-native-paper';
 import { Config } from '../../src/utils/config';
-import { queryEpisodes, schoolsFetchAllBasic, strapiFetch } from '../../src/api/fetch';
+import { fetchHeroConfig, queryEpisodes, schoolsFetchAllBasic, strapiFetch } from '../../src/api/fetch';
 import { SchoolLastEpisode, SchoolQuery } from '../../src/api/types';
 import LoadingSpinner from '@/src/components/LoadingSpinner';
 import ErrorMessage from '@/src/components/ErrorMessage';
@@ -15,7 +15,9 @@ import { useRadioPlayer } from '../../src/hooks/useRadioPlayer';
 const PodcastsScreen: React.FC = () => {
   const [lastSchoolsEpisode, setLastSchoolsEpisode] = useState<SchoolLastEpisode[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [heroImageUrl, setHeroImageUrl] = useState<string | undefined>(undefined);
   const { currentSource, isPlaying: isPlayerPlaying, volume, playPodcast, stop } = useRadioPlayer();
   const playbackState = Platform.OS === 'android' ? usePlaybackState() : { state: State.Stopped };
   const { position, duration } = Platform.OS === 'android' ? useProgress() : { position: 0, duration: 1 };
@@ -51,8 +53,12 @@ const PodcastsScreen: React.FC = () => {
     }
   }, [lastSchoolsEpisode, currentSource, isPlayerPlaying, stop, playPodcast]);
 
-  const fetchPodcasts = useCallback(async () => {
-    setLoading(true);
+  const fetchPodcasts = useCallback(async (isRefresh = false) => {
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const schools = await schoolsFetchAllBasic();
@@ -111,13 +117,39 @@ const PodcastsScreen: React.FC = () => {
       console.error(err);
       setError('Impossibile caricare i podcast.');
     } finally {
-      setLoading(false);
+      if (isRefresh) {
+        setRefreshing(false);
+      } else {
+        setLoading(false);
+      }
     }
   }, []);
+
+  const handleRefresh = useCallback(() => {
+    fetchPodcasts(true);
+  }, [fetchPodcasts]);
+
+  const handleRetry = useCallback(() => {
+    fetchPodcasts(false);
+  }, [fetchPodcasts]);
 
   useEffect(() => {
     fetchPodcasts();
   }, [fetchPodcasts]);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchHeroConfig()
+      .then((cfg) => {
+        if (mounted && cfg.images.podcasts) {
+          setHeroImageUrl(cfg.images.podcasts);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const theme = useTheme();
   const markdownStyle = useMemo(() => ({
@@ -178,18 +210,68 @@ const PodcastsScreen: React.FC = () => {
     card: {
       marginBottom: 20,
     },
-  }), [theme.colors.background, theme.colors.primary, theme.colors.onBackground]);
+    heroBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: 12,
+      marginBottom: 16,
+      borderRadius: 14,
+      backgroundColor: theme.colors.secondaryContainer,
+      borderWidth: 1,
+      borderColor: theme.colors.outlineVariant,
+    },
+    heroBannerImage: {
+      width: 56,
+      height: 56,
+      borderRadius: 10,
+    },
+    heroBannerText: {
+      flex: 1,
+      marginLeft: 12,
+    },
+    heroBannerTitle: {
+      fontSize: 16,
+      fontWeight: 'bold',
+      color: theme.colors.onSecondaryContainer,
+    },
+    heroBannerSub: {
+      fontSize: 12,
+      color: theme.colors.onSecondaryContainer,
+      opacity: 0.85,
+      marginTop: 2,
+    },
+  }), [theme]);
 
   if (loading) {
     return <LoadingSpinner />;
   }
 
   if (error) {
-    return <ErrorMessage message={error} onRetry={fetchPodcasts} />;
+    return <ErrorMessage message={error} onRetry={handleRetry} />;
   }
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView
+      style={styles.container}
+      refreshControl={
+        <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
+      }
+    >
+      {heroImageUrl ? (
+        <View style={styles.heroBanner}>
+          <Image
+            source={{ uri: heroImageUrl }}
+            style={styles.heroBannerImage}
+            resizeMode="contain"
+            accessible={true}
+            accessibilityLabel="Illustrazione Novità Podcast"
+          />
+          <View style={styles.heroBannerText}>
+            <Text style={styles.heroBannerTitle}>Le novità dalle scuole</Text>
+            <Text style={styles.heroBannerSub}>L'ultimo episodio di ogni redazione della rete</Text>
+          </View>
+        </View>
+      ) : null}
       {lastSchoolsEpisode.map((item, index) => {
         const episode = item?.episode;
         const school = item?.school;
@@ -233,7 +315,7 @@ const PodcastsScreen: React.FC = () => {
                 textColor={theme.colors.onPrimary}
                 accessibilityLabel={isPlaying ? `Ferma ${episode.title}` : `Riproduci ${episode.title}`}
               >
-                Play
+                {isPlaying ? 'Stop' : 'Play'}
               </Button>
             </Card.Actions>
           </Card>

@@ -5,6 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.2.5] - 2026-12-03
+
+### 🐛 Fixed
+
+- **Strapi v5 Multi-Page Pagination**: Fixed `strapiFetch` checking `pagination.pages` instead of `meta.pagination.pageCount`, unlocking all 290+ episodes instead of truncating at page 1 (50 items), and avoided mutating shared query objects across parallel page requests
+- **Playback Button Labels**: Updated episode/podcast button text from static `"Play"` to dynamic `"Stop"` / `"Pausa"` during playback
+- **About Hero Image**: Added safe optional chaining and fallback to `Config.STRAPI_URL_BASE` in `about.tsx`
+
+### ⚡ Performance & UX
+
+- **Pull-to-Refresh**: Added pull-to-refresh on Explore, News, and Podcasts screens without replacing content with full-screen spinners
+- **Smooth List Scrolling**: Replaced continuous scroll offset state updates in `explore.tsx` with a threshold boolean (`showScrollTop`), memoized `markdownStyle` outside `renderItem`, and guarded `listRef.current` with optional chaining
+- **Memoized News List**: Memoized `renderItem` and `ItemSeparatorComponent` callbacks in `news.tsx`
+- **Production Logs Cleanup**: Guarded leftover `console.log` calls and removed unused import in `app/_layout.tsx`
+
+### 🎵 Added
+
+- **Unified Home & About Experience**: Added dynamic Strapi announcement banner, centered Strapi `home_page` default radio artwork, and a "La rete WeBe" teaser card on the Player home screen
+- **Dynamic About Screen**: Redesigned `app/about.tsx` with Strapi `chi_siamo` hero illustration, live network stats (schools, podcasts, episodes), interactive 3-column illustrated schools grid with detail drawer, collapsible Mission & History section, quick contact/share actions, and dynamic app version display
+- **Shared Strapi Hero Illustrations**: Synchronized `/api/hero-image` component illustrations across Home, About, Podcasts, and News screens
+- **Accessibility**: Added `accessibilityRole` and `accessibilityLabel` on the tab bar info button
+- **API & Pagination Tests**: Added unit tests for Strapi v5 multi-page `strapiFetch` pagination and `fetchHeroConfig` component media/announcement extraction in `src/api/__tests__/fetch.test.ts`
+
+### 🔧 Changed
+
+- **Version Bump & Config Alignment**: Bumped version to `5.2.5` (`android.versionCode: 30` in `app.json`, synced `package.json`), configured `submit.production.android` for Google Play `production`, cleaned placeholder Discogs keys from `eas.json` (handled by EAS Secrets), updated `hooks/prebuild.sh` to SDK `36`, and excluded unrelated `webe-radio-coverServer-main` from `tsconfig.json`
+
+## [5.2.4] - 2026-05-04
+
+### ⚡ Performance
+
+- **R8/Proguard & Bundle Size**: Enabled R8/Proguard minification for Android release builds, added `react-native-paper/babel`, moved `StyleSheet.create` outside render bodies, memoized FlatList/Markdown styles, deferred Fuse.js search with `useDeferredValue`, stripped production `console.log` calls, and removed unused `react-native-vector-icons` and `@rneui/*` packages
+- **Orientation Handling**: Switched `AlbumArt` to `useWindowDimensions`
+
+### 🐛 Fixed
+
+- **TypeScript & Strapi v5**: Resolved `ColorSchemeName` indexing and possibly-undefined errors, and aligned test mocks with Strapi v5 flat responses
+- **Dependencies**: Aligned `react-native-screens` to `~4.23.0` for Expo SDK 55
+
 ## [5.2.2] - 2026-03-22
 
 ### 🐛 Fixed
@@ -220,6 +259,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Version | Date       | Description                                      |
 |---------|------------|--------------------------------------------------|
+| 5.2.5   | 2026-12-03 | Strapi v5 pagination fix, UX polish, version bump|
+| 5.2.4   | 2026-05-04 | Performance, R8/Proguard, Expo SDK 55 alignment  |
 | 5.2.2   | 2026-03-22 | Quality audit: type safety, error UI, a11y, tests|
 | 5.2.1   | 2025-11-02 | Volume control unification and iOS fixes         |
 | 5.2.0   | 2025-11-02 | ICY metadata architecture with cover enrichment  |

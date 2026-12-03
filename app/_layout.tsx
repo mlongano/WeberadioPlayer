@@ -7,7 +7,6 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useColorScheme } from 'react-native';
 import { Platform } from 'react-native';
 import TrackPlayer, { Capability, AppKilledPlaybackBehavior } from 'react-native-track-player';
-import { PlaybackService } from '../src/services/PlaybackService';
 import React, { useEffect } from 'react';
 import { Provider as PaperProvider } from 'react-native-paper';
 import { MD3DarkTheme, MD3LightTheme } from 'react-native-paper';
@@ -37,7 +36,7 @@ export default function RootLayout() {
       const setupTrackPlayer = async () => {
         try {
           // In v5.x, register the playback service
-          console.log('Registering PlaybackService...');
+          if (__DEV__) console.log('Registering PlaybackService...');
           TrackPlayer.registerPlaybackService(() => require('../src/services/PlaybackService').PlaybackService);
 
           await TrackPlayer.setupPlayer({
@@ -60,7 +59,7 @@ export default function RootLayout() {
           });
 
         } catch (error) {
-          console.log('Error setting up TrackPlayer:', error);
+          console.error('Error setting up TrackPlayer:', error);
         }
       };
       setupTrackPlayer();
@@ -88,7 +87,7 @@ export default function RootLayout() {
 
 function RootLayoutNav() {
   const colorScheme = useColorScheme();
-  console.log('colorScheme: ', colorScheme);
+  if (__DEV__) console.log('colorScheme: ', colorScheme);
   const isDarkMode = colorScheme === 'dark';
   const theme = isDarkMode ? MD3DarkTheme : MD3LightTheme;
   return (

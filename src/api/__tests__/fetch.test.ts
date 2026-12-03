@@ -1,4 +1,9 @@
-import { flattenEpisode } from '../fetch';
+import {
+  clearHeroConfigCache,
+  fetchHeroConfig,
+  flattenEpisode,
+  strapiFetch,
+} from '../fetch';
 import { EpisodeQuery } from '../types';
 
 jest.mock('../../utils/config', () => ({
@@ -110,5 +115,174 @@ describe('flattenEpisode', () => {
     expect(result.podcast.schools).toEqual([
       { id: 100, name: 'Scuola Test', short_name: 'ST', slug: 'scuola-test' },
     ]);
+  });
+});
+
+describe('strapiFetch pagination', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('fetches remaining pages when allPages is true using Strapi v5 meta.pagination', async () => {
+    const pages: Record<number, { data: Array<{ id: number }>; meta: { pagination: { page: number; pageSize: number; pageCount: number; total: number } } }> = {
+      1: {
+        data: [{ id: 1 }, { id: 2 }],
+        meta: { pagination: { page: 1, pageSize: 2, pageCount: 3, total: 5 } },
+      },
+      2: {
+        data: [{ id: 3 }, { id: 4 }],
+        meta: { pagination: { page: 2, pageSize: 2, pageCount: 3, total: 5 } },
+      },
+      3: {
+        data: [{ id: 5 }],
+        meta: { pagination: { page: 3, pageSize: 2, pageCount: 3, total: 5 } },
+      },
+    };
+
+    const requestedUrls: string[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      const match = url.match(/pagination(?:%5B|\[)page(?:%5D|\])=(\d+)/);
+      const pageNum = match ? Number(match[1]) : 1;
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => pages[pageNum],
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    const result = await strapiFetch('/api/episodes', {}, true, 2);
+
+    expect(requestedUrls).toHaveLength(3);
+    expect(requestedUrls[0]).toMatch(/pagination(?:%5B|\[)page(?:%5D|\])=1/);
+    expect(requestedUrls[1]).toMatch(/pagination(?:%5B|\[)page(?:%5D|\])=2/);
+    expect(requestedUrls[2]).toMatch(/pagination(?:%5B|\[)page(?:%5D|\])=3/);
+    expect(result.data).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }]);
+  });
+
+  it('fetches only page 1 when allPages is false', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({
+        data: [{ id: 1 }, { id: 2 }],
+        meta: { pagination: { page: 1, pageSize: 2, pageCount: 3, total: 5 } },
+      }),
+    })) as unknown as typeof fetch;
+
+    const result = await strapiFetch('/api/episodes', {}, false, 2);
+
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(result.data).toEqual([{ id: 1 }, { id: 2 }]);
+  });
+});
+
+describe('fetchHeroConfig', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    clearHeroConfigCache();
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('extracts nested Strapi v5 component media URLs and active announcement', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({
+        data: {
+          home_page: {
+            image: {
+              url: '/uploads/home_orig.webp',
+              formats: {
+                small: { url: '/uploads/home_small.webp' },
+              },
+            },
+          },
+          chi_siamo: {
+            image: {
+              url: '/uploads/chi_siamo_orig.png',
+              formats: {
+                small: { url: '/uploads/chi_siamo_small.png' },
+                medium: { url: '/uploads/chi_siamo_medium.png' },
+              },
+            },
+          },
+          podcasts: {
+            image: {
+              url: '/uploads/podcasts_orig.png',
+            },
+          },
+          blog: {
+            image: {
+              url: '/uploads/blog_orig.png',
+              formats: {
+                small: { url: '/uploads/blog_small.png' },
+              },
+            },
+          },
+          cerca: null,
+          home_announcement: {
+            active: true,
+            eyebrow: 'Contest 2026/27',
+            title: 'Voci di Pace',
+            text: 'Regolamento disponibile',
+            link_label: 'Leggi',
+            link_url: '/posts/voci-di-pace-regolamento',
+          },
+        },
+      }),
+    })) as unknown as typeof fetch;
+
+    const config = await fetchHeroConfig();
+
+    expect(config.images).toEqual({
+      home_page: 'https://api.test.com/uploads/home_small.webp',
+      chi_siamo: 'https://api.test.com/uploads/chi_siamo_medium.png',
+      podcasts: 'https://api.test.com/uploads/podcasts_orig.png',
+      blog: 'https://api.test.com/uploads/blog_small.png',
+    });
+    expect(config.announcement).toEqual({
+      active: true,
+      eyebrow: 'Contest 2026/27',
+      title: 'Voci di Pace',
+      text: 'Regolamento disponibile',
+      link_label: 'Leggi',
+      link_url: '/posts/voci-di-pace-regolamento',
+    });
+  });
+
+  it('returns null announcement when home_announcement.active is false', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({
+        data: {
+          home_page: null,
+          podcasts: null,
+          blog: null,
+          chi_siamo: null,
+          cerca: null,
+          home_announcement: {
+            active: false,
+            title: 'Hidden',
+          },
+        },
+      }),
+    })) as unknown as typeof fetch;
+
+    const config = await fetchHeroConfig();
+
+    expect(config.images).toEqual({});
+    expect(config.announcement).toBeNull();
   });
 });

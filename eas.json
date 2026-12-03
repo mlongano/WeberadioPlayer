@@ -9,9 +9,7 @@
       "distribution": "internal",
       "env": {
         "EXPO_PUBLIC_STRAPI_URL_BASE": "https://api.webe.radio",
-        "EXPO_PUBLIC_DEFAULT_PAGE_SIZE": "50",
-        "EXPO_PUBLIC_DISCOGS_KEY": "your-discogs-key",
-        "EXPO_PUBLIC_DISCOGS_SECRET": "your-discogs-secret"
+        "EXPO_PUBLIC_DEFAULT_PAGE_SIZE": "50"
       },
       "android": {
         "image": "latest",
@@ -35,9 +33,7 @@
       "channel": "production",
       "env": {
         "EXPO_PUBLIC_STRAPI_URL_BASE": "https://api.webe.radio",
-        "EXPO_PUBLIC_DEFAULT_PAGE_SIZE": "50",
-        "EXPO_PUBLIC_DISCOGS_KEY": "your-discogs-key",
-        "EXPO_PUBLIC_DISCOGS_SECRET": "your-discogs-secret"
+        "EXPO_PUBLIC_DEFAULT_PAGE_SIZE": "50"
       },
       "android": {
         "image": "latest",
@@ -54,6 +50,11 @@
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "android": {
+        "track": "production",
+        "releaseStatus": "completed"
+      }
+    }
   }
 }
