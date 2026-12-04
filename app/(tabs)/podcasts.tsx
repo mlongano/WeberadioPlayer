@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { StyleSheet, ScrollView, Platform, RefreshControl, View, Image } from 'react-native';
+import { StyleSheet, ScrollView, RefreshControl, View, Image } from 'react-native';
 import { Button, Card, Text, useTheme } from 'react-native-paper';
 import { Config } from '../../src/utils/config';
 import { fetchHeroConfig, queryEpisodes, schoolsFetchAllBasic, strapiFetch } from '../../src/api/fetch';
@@ -8,8 +8,7 @@ import LoadingSpinner from '@/src/components/LoadingSpinner';
 import ErrorMessage from '@/src/components/ErrorMessage';
 import SeekBar from '@/src/components/SeekBar';
 import Markdown from 'react-native-markdown-display';
-import TrackPlayer, { State, usePlaybackState, useProgress } from 'react-native-track-player';
-import { audioManager, AudioSource } from '../../src/services/AudioManager';
+import type { AudioSource } from '../../src/services/AudioManager';
 import { useRadioPlayer } from '../../src/hooks/useRadioPlayer';
 
 const PodcastsScreen: React.FC = () => {
@@ -18,9 +17,15 @@ const PodcastsScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [heroImageUrl, setHeroImageUrl] = useState<string | undefined>(undefined);
-  const { currentSource, isPlaying: isPlayerPlaying, volume, playPodcast, stop } = useRadioPlayer();
-  const playbackState = Platform.OS === 'android' ? usePlaybackState() : { state: State.Stopped };
-  const { position, duration } = Platform.OS === 'android' ? useProgress() : { position: 0, duration: 1 };
+  const {
+    currentSource,
+    isPlaying: isPlayerPlaying,
+    currentTime,
+    duration,
+    playPodcast,
+    stop,
+    seekTo,
+  } = useRadioPlayer();
   const handlePlay = useCallback(async (index: number) => {
     const episode = lastSchoolsEpisode[index]?.episode;
     const school = lastSchoolsEpisode[index]?.school;
@@ -292,16 +297,12 @@ const PodcastsScreen: React.FC = () => {
               </Markdown>
               {currentSource?.id === `podcast-${index}` && (
                 <SeekBar
-                  onSeek={async (time: number) => {
-                    if (Platform.OS === 'android') {
-                      await TrackPlayer.seekTo(time);
-                    } else {
-                      audioManager.seekVideoOnIOS(time);
-                    }
+                  onSeek={(time: number) => {
+                    void seekTo(time);
                   }}
-                  trackLength={Platform.OS === 'android' ? duration : audioManager.getSnapshot().duration}
-                  onSlidingStart={() => { }}
-                  currentPosition={Platform.OS === 'android' ? position : audioManager.getSnapshot().currentTime}
+                  trackLength={duration}
+                  onSlidingStart={() => {}}
+                  currentPosition={currentTime}
                   theme={theme}
                 />
               )}

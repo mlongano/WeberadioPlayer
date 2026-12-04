@@ -14,6 +14,7 @@ export function useRadioPlayer() {
   );
   const stop = useCallback(() => audioManager.stop(), []);
   const togglePlay = useCallback(() => audioManager.togglePlay(), []);
+  const seekTo = useCallback((seconds: number) => audioManager.seekTo(seconds), []);
   const setVolume = useCallback((vol: number) => audioManager.setVolume(vol), []);
 
   return useMemo(() => ({
@@ -22,6 +23,7 @@ export function useRadioPlayer() {
     playPodcast,
     stop,
     togglePlay,
+    seekTo,
     setVolume,
-  }), [state, playRadio, playPodcast, stop, togglePlay, setVolume]);
+  }), [state, playRadio, playPodcast, stop, togglePlay, seekTo, setVolume]);
 }

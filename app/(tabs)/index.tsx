@@ -3,18 +3,16 @@ import { Image, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 
 import { useTheme, Button, Text } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
-import TrackPlayer, { Event } from 'react-native-track-player';
 
 import AlbumArt from '@/src/components/AlbumArt';
 import TrackDetails from '@/src/components/TrackDetails';
 import Controls from '@/src/components/Controls';
 import VolumeControl from '@/src/components/VolumeControl';
 import Header from '@/src/components/Header';
-import HiddenAudioPlayer from '@/src/components/HiddenAudioPlayer';
 
 import useSongMetadata from '@/src/hooks/useSongMetadata';
 import { useRadioPlayer } from '@/src/hooks/useRadioPlayer';
-import { Config } from '@/src/utils/config';
+import { getRadioStreamUrl } from '@/src/utils/config';
 import { AudioSource } from '@/src/services/AudioManager';
 import { icecastMetadataService } from '@/src/services/IcecastMetadataService';
 import { fetchHeroConfig, schoolsFetchAllBasic } from '@/src/api/fetch';
@@ -38,6 +36,7 @@ export default function App(): React.JSX.Element {
 
   useEffect(() => {
     let mounted = true;
+    void icecastMetadataService.fetchNowPlaying().catch(() => {});
     (async () => {
       const [heroRes, schoolsRes] = await Promise.allSettled([
         fetchHeroConfig(),
@@ -68,14 +67,15 @@ export default function App(): React.JSX.Element {
       ? (currentSource.artwork || cover)
       : radioArtwork;
 
-  // Define streams using Config
+  // Define live radio stream using platform-optimal URL
   const webeRadioStream: AudioSource = {
     id: 'webe-radio-stream',
-    url: Config.WEBE_STREAM_URL,
+    url: getRadioStreamUrl(Platform.OS),
     title: songMetadata.title || 'WeBe Radio',
     artist: songMetadata.artist || 'WeBe Radio',
     artwork: radioArtwork,
     type: 'radio',
+    isLiveStream: true,
   };
 
   const teaserSchools = useMemo(() => {
@@ -91,47 +91,6 @@ export default function App(): React.JSX.Element {
         : `https://webe.radio${announcement.link_url.startsWith('/') ? '' : '/'}${announcement.link_url}`)
     : null;
 
-  // Setup ICY metadata listener for Android
-  useEffect(() => {
-    if (Platform.OS === 'android') {
-      const setupIcyListener = async () => {
-        const sub = TrackPlayer.addEventListener(Event.MetadataTimedReceived, async (event: { metadata?: Array<{ title?: string }> }) => {
-          const currentTrack = await TrackPlayer.getActiveTrack();
-          const isRadioStream = currentTrack?.url === Config.WEBE_STREAM_URL;
-
-          if (!isRadioStream) return;
-
-          let rawTitle = '';
-          if (event.metadata && Array.isArray(event.metadata) && event.metadata.length > 0) {
-            rawTitle = event.metadata[0].title || '';
-          }
-
-          if (rawTitle && rawTitle !== 'WeBe Radio') {
-            await icecastMetadataService.processIcyMetadata(rawTitle);
-
-            // Update notification
-            const enriched = icecastMetadataService.getLastMetadata();
-            if (enriched) {
-              await TrackPlayer.updateNowPlayingMetadata({
-                title: enriched.title,
-                artist: enriched.artist,
-                album: enriched.album || 'WeBe Radio',
-                artwork: enriched.coverUrl,
-              });
-            }
-          }
-        });
-        return sub;
-      };
-
-      const subPromise = setupIcyListener();
-      return () => {
-        subPromise.then(sub => sub?.remove());
-      };
-    }
-  }, []);
-
-  // Handle initial play if needed or just let user control it
   // We don't auto-play.
 
   const styles = useMemo(() => StyleSheet.create({
@@ -333,8 +292,6 @@ export default function App(): React.JSX.Element {
           </View>
         ) : null}
       </TouchableOpacity>
-
-      <HiddenAudioPlayer />
     </ScrollView>
   );
 }

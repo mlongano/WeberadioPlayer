@@ -4,7 +4,19 @@ export const Config = {
   DISCOGS_KEY: process.env.EXPO_PUBLIC_DISCOGS_KEY,
   DISCOGS_SECRET: process.env.EXPO_PUBLIC_DISCOGS_SECRET,
   WEBE_STREAM_URL: process.env.EXPO_PUBLIC_WEBE_STREAM_URL || 'https://stream.webe.radio/live',
+  WEBE_HLS_STREAM_URL:
+    process.env.EXPO_PUBLIC_WEBE_HLS_STREAM_URL || 'https://stream.webe.radio/hls/live.m3u8',
+  WEBE_STATUS_URL:
+    process.env.EXPO_PUBLIC_WEBE_STATUS_URL || 'https://stream.webe.radio/status-json.xsl',
 };
+
+/**
+ * Return the preferred live radio stream URL for the given platform.
+ * iOS uses HLS for native AVPlayer buffering stability, while Android uses direct Icecast MP3.
+ */
+export function getRadioStreamUrl(platform: string): string {
+  return platform === 'ios' ? Config.WEBE_HLS_STREAM_URL : Config.WEBE_STREAM_URL;
+}
 
 // Cover Art API URLs (public APIs, no authentication needed except Discogs)
 export const CoverArtAPIs = {

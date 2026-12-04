@@ -5,11 +5,10 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 
 import { useColorScheme } from 'react-native';
-import { Platform } from 'react-native';
-import TrackPlayer, { Capability, AppKilledPlaybackBehavior } from 'react-native-track-player';
 import React, { useEffect } from 'react';
 import { Provider as PaperProvider } from 'react-native-paper';
 import { MD3DarkTheme, MD3LightTheme } from 'react-native-paper';
+import { audioManager } from '../src/services/AudioManager';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -30,40 +29,9 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
-    // Only initialize TrackPlayer on Android for now
-    // iOS support in TrackPlayer v5 alpha is limited
-    if (Platform.OS === 'android') {
-      const setupTrackPlayer = async () => {
-        try {
-          // In v5.x, register the playback service
-          if (__DEV__) console.log('Registering PlaybackService...');
-          TrackPlayer.registerPlaybackService(() => require('../src/services/PlaybackService').PlaybackService);
-
-          await TrackPlayer.setupPlayer({
-            // Add any player options here if needed
-          });
-
-          // Optional: Set up capabilities
-          await TrackPlayer.updateOptions({
-            android: {
-              appKilledPlaybackBehavior:
-                AppKilledPlaybackBehavior.StopPlaybackAndRemoveNotification,
-            },
-            capabilities: [
-              Capability.Play,
-              Capability.Pause,
-              Capability.SkipToNext,
-              Capability.SkipToPrevious,
-              Capability.Stop,
-            ],
-          });
-
-        } catch (error) {
-          console.error('Error setting up TrackPlayer:', error);
-        }
-      };
-      setupTrackPlayer();
-    }
+    audioManager.initialize().catch((err) => {
+      if (__DEV__) console.error('Error initializing audio:', err);
+    });
   }, []);
 
   // Expo Router uses Error Boundaries to catch errors in the navigation tree.

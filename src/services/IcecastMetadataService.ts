@@ -1,9 +1,9 @@
 /**
  * IcecastMetadataService
  *
- * Enriches ICY metadata from the stream with cover art
- * This service ONLY handles cover art fetching, not metadata extraction
- * Metadata comes directly from TrackPlayer's ICY metadata events
+ * Polls Icecast status-json.xsl for live stream track titles and listener counts,
+ * parses ICY title metadata ("Title - Artist - Year - Album"), and enriches cover art
+ * with a three-tier fallback (iTunes -> MusicBrainz -> Discogs).
  */
 
 import { Config, CoverArtAPIs } from '../utils/config';
@@ -17,10 +17,25 @@ export interface SongMetadata {
   listeners?: number;
 }
 
+interface IcecastSourceEntry {
+  title?: string;
+  listeners?: number;
+}
+
+interface IcecastStatusResponse {
+  icestats?: {
+    source?: IcecastSourceEntry | IcecastSourceEntry[];
+  };
+}
+
+const DEFAULT_COVER_URL = 'https://webe.radio/images/logo-light.png';
+
 class IcecastMetadataService {
   private lastMetadata: SongMetadata | null = null;
+  private lastRawTitle: string | null = null;
   private coverCache: Map<string, string | null> = new Map();
   private listeners: ((metadata: SongMetadata) => void)[] = [];
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   /**
    * Parse ICY metadata title format: "Title - Artist - Year - Album"
@@ -39,7 +54,7 @@ class IcecastMetadataService {
   /**
    * Process ICY metadata and enrich with cover art
    */
-  async processIcyMetadata(rawTitle: string): Promise<SongMetadata> {
+  async processIcyMetadata(rawTitle: string, listeners = 0): Promise<SongMetadata> {
     const parsed = this.parseIcyTitle(rawTitle);
 
     // Create cache key
@@ -73,14 +88,114 @@ class IcecastMetadataService {
       artist: parsed.artist || '',
       album: parsed.album || '',
       year: parsed.year || '',
-      coverUrl: coverUrl || 'https://webe.radio/images/logo-light.png',
-      listeners: 0,
+      coverUrl: coverUrl || DEFAULT_COVER_URL,
+      listeners,
     };
 
+    this.lastRawTitle = rawTitle;
     this.lastMetadata = metadata;
     this.notifyListeners(metadata);
 
     return metadata;
+  }
+
+  /**
+   * Fetch live track title and listener count from Icecast status-json.xsl.
+   * Deduplicates unchanged track titles so cover art APIs are only queried on track change.
+   */
+  async fetchNowPlaying(): Promise<SongMetadata | null> {
+    try {
+      const response = await fetch(Config.WEBE_STATUS_URL, { cache: 'no-store' });
+      if (response && response.ok === false) {
+        return null;
+      }
+
+      const data = (await response.json()) as IcecastStatusResponse;
+      const rawSource = data?.icestats?.source;
+      const sources = Array.isArray(rawSource)
+        ? rawSource
+        : rawSource
+          ? [rawSource]
+          : [];
+
+      const primary =
+        sources.find((s) => typeof s?.title === 'string' && s.title.trim().length > 0) ??
+        sources[0];
+
+      const rawTitle = typeof primary?.title === 'string' ? primary.title.trim() : '';
+      const listeners =
+        typeof primary?.listeners === 'number' && Number.isFinite(primary.listeners)
+          ? primary.listeners
+          : 0;
+
+      if (rawTitle && rawTitle !== 'WeBe Radio') {
+        if (rawTitle === this.lastRawTitle && this.lastMetadata) {
+          if (this.lastMetadata.listeners !== listeners) {
+            this.lastMetadata = { ...this.lastMetadata, listeners };
+            this.notifyListeners(this.lastMetadata);
+          }
+          return this.lastMetadata;
+        }
+        return await this.processIcyMetadata(rawTitle, listeners);
+      }
+
+      if (this.lastMetadata) {
+        if (this.lastMetadata.listeners !== listeners) {
+          this.lastMetadata = { ...this.lastMetadata, listeners };
+          this.notifyListeners(this.lastMetadata);
+        }
+        return this.lastMetadata;
+      }
+
+      if (listeners > 0) {
+        const metadata: SongMetadata = {
+          title: '',
+          artist: '',
+          album: '',
+          year: '',
+          coverUrl: DEFAULT_COVER_URL,
+          listeners,
+        };
+        this.lastMetadata = metadata;
+        this.notifyListeners(metadata);
+        return metadata;
+      }
+
+      return null;
+    } catch (error) {
+      if (__DEV__) console.log('Icecast status fetch error:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Start periodic polling of Icecast status-json.xsl. Idempotent if already running.
+   */
+  startPolling(intervalMs = 10000): void {
+    if (this.pollTimer !== null) {
+      return;
+    }
+    void this.fetchNowPlaying();
+    this.pollTimer = setInterval(() => {
+      void this.fetchNowPlaying();
+    }, intervalMs);
+  }
+
+  /**
+   * Stop periodic polling of Icecast status-json.xsl.
+   */
+  stopPolling(): void {
+    if (this.pollTimer !== null) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  /**
+   * Return whether periodic status polling is currently active.
+   */
+  isPolling(): boolean {
+    return this.pollTimer !== null;
   }
 
   /**
@@ -276,10 +391,13 @@ class IcecastMetadataService {
   }
 
   /**
-   * Clear cache
+   * Clear cache and reset polling state
    */
   clearCache() {
     this.coverCache.clear();
+    this.lastMetadata = null;
+    this.lastRawTitle = null;
+    this.stopPolling();
   }
 }
 

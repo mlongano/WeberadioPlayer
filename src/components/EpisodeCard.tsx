@@ -1,12 +1,11 @@
 import { useMemo } from 'react';
 import Markdown from 'react-native-markdown-display';
-import { Image, ScrollView, StyleSheet, Platform } from 'react-native';
+import { Image, ScrollView, StyleSheet } from 'react-native';
 import { Button, Text, useTheme } from 'react-native-paper';
 import SeekBar from './SeekBar';
 import { EpisodeCardProps } from '@/types';
-import { audioManager, AudioSource } from '@/src/services/AudioManager';
+import type { AudioSource } from '@/src/services/AudioManager';
 import { useRadioPlayer } from '@/src/hooks/useRadioPlayer';
-import TrackPlayer, { useProgress } from 'react-native-track-player';
 
 export default function EpisodeCard({
   title,
@@ -16,24 +15,21 @@ export default function EpisodeCard({
   cardTitle = 'Benvenuto su WeBe Radio',
   cardSubtitle = 'Il fato ha voluto donarti questo episodio:',
 }: EpisodeCardProps) {
-  const { currentSource, isPlaying: isPlayerPlaying, playPodcast, stop } = useRadioPlayer();
-  const isPlaying = isPlayerPlaying && currentSource?.url === audioUrl;
-
-  // TrackPlayer progress for Android
-  const { position, duration } = Platform.OS === 'android' ? useProgress() : { position: 0, duration: 1 };
-
-  // iOS progress from AudioManager (via HiddenAudioPlayer's central Video)
-  const iosState = Platform.OS === 'ios' ? audioManager.getSnapshot() : null;
+  const {
+    currentSource,
+    isPlaying: isPlayerPlaying,
+    currentTime,
+    duration,
+    playPodcast,
+    stop,
+    seekTo,
+  } = useRadioPlayer();
+  const isCurrentEpisode = currentSource?.url === audioUrl;
+  const isPlaying = isPlayerPlaying && isCurrentEpisode;
 
   function seek(time: number) {
-    if (Platform.OS === 'android') {
-      try {
-        TrackPlayer.seekTo(time);
-      } catch (error) {
-        if (__DEV__) console.log('Error seeking on Android:', error);
-      }
-    } else {
-      audioManager.seekVideoOnIOS(time);
+    if (isCurrentEpisode) {
+      void seekTo(time);
     }
   }
 
@@ -133,9 +129,9 @@ export default function EpisodeCard({
       />
       <SeekBar
         onSeek={seek}
-        trackLength={Platform.OS === 'android' ? duration : (iosState?.duration ?? 0)}
+        trackLength={isCurrentEpisode ? duration : 0}
         onSlidingStart={() => {}}
-        currentPosition={Platform.OS === 'android' ? position : (iosState?.currentTime ?? 0)}
+        currentPosition={isCurrentEpisode ? currentTime : 0}
         theme={theme}
       />
 

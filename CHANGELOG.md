@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.3.0] - Unreleased
+
+### ♻️ Changed & Unified Audio Engine
+
+- **Unified `expo-audio` Playback Engine**: Replaced `react-native-track-player` (nightly alpha, Android) and `react-native-video` (`HiddenAudioPlayer`, iOS) with official `expo-audio` (`AVPlayer` on iOS, `Media3/ExoPlayer` on Android) behind a pluggable `AudioEngine` interface in `src/services/audio/AudioEngine.ts` (ready for future native CarPlay / Android Auto engines)
+- **Live Icecast `status-json.xsl` Metadata & Listeners**: Upgraded `IcecastMetadataService` to poll `https://stream.webe.radio/status-json.xsl` on playback and load initial metadata/listener count on mount, keeping Lock Screen artwork and track details synchronized across both iOS and Android
+- **iOS HLS Stream Support**: Added `getRadioStreamUrl` selecting HLS (`https://stream.webe.radio/hls/live.m3u8`) on iOS and direct Icecast MP3 (`https://stream.webe.radio/live`) on Android
+- **OTA Fingerprint Policy & Preview APK Profile**: Switched `runtimeVersion.policy` to `"fingerprint"` in `app.json` and configured `build.preview` APK channel/env in `eas.json`
+
 ## [5.2.5] - 2026-12-03
 
 ### 🐛 Fixed

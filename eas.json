@@ -20,9 +20,15 @@
       }
     },
     "preview": {
+      "channel": "preview",
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_STRAPI_URL_BASE": "https://api.webe.radio",
+        "EXPO_PUBLIC_DEFAULT_PAGE_SIZE": "50"
+      },
       "android": {
         "image": "latest",
+        "buildType": "apk",
         "autoIncrement": "versionCode",
         "env": {
           "ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES": "ON"

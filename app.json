@@ -2,7 +2,7 @@
   "expo": {
     "name": "WeBeRadioApp",
     "slug": "webe-radio-app",
-    "version": "5.2.5",
+    "version": "5.3.0",
     "orientation": "default",
     "icon": "./app/assets/logo.png",
     "scheme": "webe",
@@ -18,7 +18,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "radio.webe.app",
-      "buildNumber": "2.4.1",
+      "buildNumber": "2.5.0",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": [
@@ -32,20 +32,11 @@
         "backgroundColor": "#ffffff"
       },
       "package": "radio.webe.app",
-      "versionCode": 31,
+      "versionCode": 32,
       "permissions": [
         "android.permission.WAKE_LOCK",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
-      ],
-      "intentFilters": [
-        {
-          "action": "android.intent.action.MEDIA_BUTTON",
-          "category": "android.intent.category.DEFAULT"
-        },
-        {
-          "action": "android.intent.action.HEADSET_PLUG"
-        }
       ]
     },
     "web": {
@@ -55,7 +46,15 @@
     },
     "plugins": [
       "expo-router",
-      "./plugins/withTrackPlayer.js",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": true,
+          "enableBackgroundRecording": false
+        }
+      ],
       [
         "expo-build-properties",
         {
@@ -80,7 +79,8 @@
         }
       ],
       "expo-font",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true
@@ -94,7 +94,7 @@
       }
     },
     "runtimeVersion": {
-      "policy": "appVersion"
+      "policy": "fingerprint"
     },
     "updates": {
       "url": "https://u.expo.dev/32102b06-aef8-43cc-b8b9-e178583b3274"

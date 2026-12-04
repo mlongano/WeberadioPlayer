@@ -115,3 +115,191 @@ describe('cache behavior', () => {
     expect(fetchMock.mock.calls.length).toBe(fetchCountAfterFirst);
   });
 });
+
+describe('fetchNowPlaying', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    icecastMetadataService.clearCache();
+  });
+
+  it('handles a single source object and enriches metadata', async () => {
+    const callback = jest.fn();
+    icecastMetadataService.addListener(callback);
+
+    global.fetch = jest.fn().mockImplementation((url: string) => {
+      if (url.includes('status-json.xsl')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              icestats: {
+                source: {
+                  title: 'Heroes - David Bowie - 1977 - Heroes',
+                  listeners: 12,
+                },
+              },
+            }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            results: [{ artworkUrl100: 'https://example.com/heroes100x100.jpg' }],
+          }),
+      });
+    }) as jest.Mock;
+
+    const result = await icecastMetadataService.fetchNowPlaying();
+
+    expect(result).toEqual({
+      title: 'Heroes',
+      artist: 'David Bowie',
+      year: '1977',
+      album: 'Heroes',
+      coverUrl: 'https://example.com/heroes600x600.jpg',
+      listeners: 12,
+    });
+    expect(callback).toHaveBeenCalledTimes(1);
+
+    icecastMetadataService.removeListener(callback);
+  });
+
+  it('picks first source with non-empty title from an array of sources', async () => {
+    global.fetch = jest.fn().mockImplementation((url: string) => {
+      if (url.includes('status-json.xsl')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              icestats: {
+                source: [
+                  { title: '', listeners: 0 },
+                  { title: 'Africa - Toto - 1982 - Toto IV', listeners: 5 },
+                ],
+              },
+            }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ results: [] }),
+      });
+    }) as jest.Mock;
+
+    const result = await icecastMetadataService.fetchNowPlaying();
+
+    expect(result?.title).toBe('Africa');
+    expect(result?.artist).toBe('Toto');
+    expect(result?.listeners).toBe(5);
+  });
+
+  it('updates listener count without redundant cover art fetches when title is unchanged', async () => {
+    const callback = jest.fn();
+    icecastMetadataService.addListener(callback);
+
+    let currentListeners = 4;
+    const fetchMock = jest.fn().mockImplementation((url: string) => {
+      if (url.includes('status-json.xsl')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              icestats: {
+                source: {
+                  title: 'Yesterday - The Beatles',
+                  listeners: currentListeners,
+                },
+              },
+            }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            results: [{ artworkUrl100: 'https://example.com/beatles100x100.jpg' }],
+          }),
+      });
+    });
+    global.fetch = fetchMock as jest.Mock;
+
+    await icecastMetadataService.fetchNowPlaying();
+    const coverCallsAfterFirst = fetchMock.mock.calls.filter(
+      (call) => !(call[0] as string).includes('status-json.xsl')
+    ).length;
+
+    // Identical title and listeners -> no extra cover call and no redundant notify
+    await icecastMetadataService.fetchNowPlaying();
+    expect(callback).toHaveBeenCalledTimes(1);
+
+    // Same title but changed listener count -> notify updated count, no cover fetch
+    currentListeners = 9;
+    const updated = await icecastMetadataService.fetchNowPlaying();
+    const coverCallsAfterListenerChange = fetchMock.mock.calls.filter(
+      (call) => !(call[0] as string).includes('status-json.xsl')
+    ).length;
+
+    expect(updated?.listeners).toBe(9);
+    expect(callback).toHaveBeenCalledTimes(2);
+    expect(coverCallsAfterListenerChange).toBe(coverCallsAfterFirst);
+
+    icecastMetadataService.removeListener(callback);
+  });
+
+  it('handles generic "WeBe Radio" or empty title without overwriting track with cover fetch', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          icestats: {
+            source: {
+              title: 'WeBe Radio',
+              listeners: 3,
+            },
+          },
+        }),
+    }) as jest.Mock;
+
+    const result = await icecastMetadataService.fetchNowPlaying();
+    expect(result).toEqual({
+      title: '',
+      artist: '',
+      album: '',
+      year: '',
+      coverUrl: 'https://webe.radio/images/logo-light.png',
+      listeners: 3,
+    });
+  });
+
+  it('returns null gracefully on network or HTTP errors', async () => {
+    global.fetch = jest.fn().mockRejectedValue(new Error('Network down')) as jest.Mock;
+    await expect(icecastMetadataService.fetchNowPlaying()).resolves.toBeNull();
+
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 503 }) as jest.Mock;
+    await expect(icecastMetadataService.fetchNowPlaying()).resolves.toBeNull();
+  });
+
+  it('starts polling idempotently and cleans up on stopPolling', () => {
+    jest.useFakeTimers();
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ icestats: {} }),
+    });
+    global.fetch = fetchMock as jest.Mock;
+
+    icecastMetadataService.startPolling(10000);
+    icecastMetadataService.startPolling(10000);
+    expect(icecastMetadataService.isPolling()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersByTime(10000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    icecastMetadataService.stopPolling();
+    expect(icecastMetadataService.isPolling()).toBe(false);
+
+    jest.advanceTimersByTime(20000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
