@@ -19,7 +19,7 @@ interface Props {
 
 const baseStyles = StyleSheet.create({
   container: {
-    paddingTop: 24,
+    paddingTop: 10,
     flexDirection: 'row',
     paddingLeft: 20,
     alignItems: 'center',
@@ -73,12 +73,18 @@ const TrackDetails: React.FC<Props> = ({
     moreButton: { ...baseStyles.moreButton, borderColor: theme.colors.onBackground },
   };
 
+  const subtitle = [artist, album].filter(Boolean).join(' · ');
+
   return (
     <View style={styles.container}>
       <View style={styles.detailsWrapper}>
         <Text style={styles.title} onPress={onTitlePress} accessibilityRole="text" accessibilityLabel={`Titolo: ${title}`}>{title}</Text>
-        <Text style={styles.artist} onPress={onArtistPress} accessibilityRole="text" accessibilityLabel={`Artista: ${artist}, Album: ${album}`}>{artist} - {album}</Text>
-        <Text style={styles.artist} onPress={onArtistPress} accessibilityRole="text" accessibilityLabel={`Anno: ${year}`}>{year}</Text>
+        {subtitle ? (
+          <Text style={styles.artist} onPress={onArtistPress} accessibilityRole="text" accessibilityLabel={`Artista: ${artist}${album ? `, Album: ${album}` : ''}`}>{subtitle}</Text>
+        ) : null}
+        {year ? (
+          <Text style={styles.artist} onPress={onArtistPress} accessibilityRole="text" accessibilityLabel={`Anno: ${year}`}>{year}</Text>
+        ) : null}
       </View>
     </View>
   )

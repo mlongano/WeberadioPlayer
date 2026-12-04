@@ -21,14 +21,14 @@ const baseStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingTop: 8,
-    marginBottom: 16,
+    paddingTop: 4,
+    marginBottom: 10,
   },
   playButton: {
-    height: 72,
-    width: 72,
+    height: 64,
+    width: 64,
     borderWidth: 1,
-    borderRadius: 72 / 2,
+    borderRadius: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -65,7 +65,7 @@ const Controls: React.FC<Props> = ({
           accessibilityState={{ selected: false }}
         >
           <View style={styles.playButton}>
-            <Icon name={'play-arrow'} size={50} color={theme ? theme.colors.primary : 'rgb(253 224 71)'} />
+            <Icon name={'play-arrow'} size={44} color={theme ? theme.colors.primary : 'rgb(253 224 71)'} />
           </View>
         </TouchableOpacity> :
         <TouchableOpacity
@@ -75,7 +75,7 @@ const Controls: React.FC<Props> = ({
           accessibilityState={{ selected: true }}
         >
           <View style={styles.playButton}>
-            <Icon name={'pause'} size={50} color={theme ? theme.colors.primary : 'rgb(253 224 71)'} />
+            <Icon name={'pause'} size={44} color={theme ? theme.colors.primary : 'rgb(253 224 71)'} />
           </View>
         </TouchableOpacity>
       }

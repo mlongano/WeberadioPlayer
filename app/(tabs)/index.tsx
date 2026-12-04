@@ -141,43 +141,43 @@ export default function App(): React.JSX.Element {
     },
     announcementCard: {
       marginHorizontal: 16,
-      marginTop: 12,
-      padding: 12,
-      borderRadius: 14,
+      marginTop: 8,
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      borderRadius: 12,
       backgroundColor: theme.colors.secondaryContainer,
       borderWidth: 1,
       borderColor: theme.colors.outlineVariant,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    announcementContent: {
+      flex: 1,
+      paddingRight: 8,
     },
     announcementEyebrow: {
-      fontSize: 11,
+      fontSize: 10,
       fontWeight: '700',
       textTransform: 'uppercase',
-      letterSpacing: 0.6,
+      letterSpacing: 0.5,
       color: theme.colors.primary,
     },
     announcementTitle: {
-      fontSize: 14,
+      fontSize: 13,
       fontWeight: '700',
       color: theme.colors.onSecondaryContainer,
-      marginTop: 2,
+      marginTop: 1,
     },
-    announcementText: {
-      fontSize: 12,
-      color: theme.colors.onSecondaryContainer,
-      opacity: 0.88,
-      marginTop: 3,
-      lineHeight: 17,
-    },
-    announcementCta: {
-      fontSize: 12,
+    announcementArrow: {
+      fontSize: 16,
       fontWeight: '700',
       color: theme.colors.primary,
-      marginTop: 6,
     },
     networkTeaser: {
       marginHorizontal: 20,
-      marginTop: 16,
-      marginBottom: 24,
+      marginTop: 10,
+      marginBottom: 16,
       padding: 12,
       borderRadius: 14,
       backgroundColor: theme.colors.surfaceVariant,
@@ -218,6 +218,21 @@ export default function App(): React.JSX.Element {
     },
   }), [theme]);
 
+  const isPodcastOrEpisode =
+    currentSource?.type === 'podcast' || currentSource?.type === 'episode';
+  const trackTitle = isPodcastOrEpisode
+    ? currentSource.title
+    : (songMetadata.title || (isPlaying ? 'Diretta in corso' : 'Diretta live'));
+  const trackArtist = isPodcastOrEpisode
+    ? currentSource.artist
+    : (songMetadata.artist || '');
+  const trackAlbum = isPodcastOrEpisode
+    ? (currentSource.metadata?.album || '')
+    : (songMetadata.album || '');
+  const trackYear = isPodcastOrEpisode
+    ? (currentSource.metadata?.year || '')
+    : (songMetadata.year || '');
+
   return (
     <ScrollView style={styles.container}>
       {announcement?.active && announcement.title ? (
@@ -231,19 +246,20 @@ export default function App(): React.JSX.Element {
             }
           }}
           accessibilityRole={announcementUrl ? 'link' : 'text'}
-          accessibilityLabel={`${announcement.eyebrow ?? ''} ${announcement.title}. ${announcement.text ?? ''}`}
+          accessibilityLabel={`${announcement.eyebrow ?? ''} ${announcement.title}`}
         >
-          {announcement.eyebrow ? (
-            <Text style={styles.announcementEyebrow}>{announcement.eyebrow}</Text>
-          ) : null}
-          <Text style={styles.announcementTitle}>{announcement.title}</Text>
-          {announcement.text ? (
-            <Text style={styles.announcementText}>{announcement.text}</Text>
-          ) : null}
-          {announcementUrl ? (
-            <Text style={styles.announcementCta}>
-              {announcement.link_label || 'Scopri di più'} →
+          <View style={styles.announcementContent}>
+            {announcement.eyebrow ? (
+              <Text style={styles.announcementEyebrow} numberOfLines={1}>
+                {announcement.eyebrow}
+              </Text>
+            ) : null}
+            <Text style={styles.announcementTitle} numberOfLines={2}>
+              {announcement.title}
             </Text>
+          </View>
+          {announcementUrl ? (
+            <Text style={styles.announcementArrow}>→</Text>
           ) : null}
         </TouchableOpacity>
       ) : null}
@@ -267,10 +283,10 @@ export default function App(): React.JSX.Element {
       />
       <AlbumArt url={displayArtwork} />
       <TrackDetails
-        title={(currentSource?.type === 'podcast' || currentSource?.type === 'episode') ? currentSource.title : (songMetadata.title || 'WeBe Radio')}
-        artist={(currentSource?.type === 'podcast' || currentSource?.type === 'episode') ? currentSource.artist : (songMetadata.artist || 'WeBe Radio')}
-        album={(currentSource?.type === 'podcast' || currentSource?.type === 'episode') ? (currentSource.metadata?.album || '') : (songMetadata.album || '')}
-        year={(currentSource?.type === 'podcast' || currentSource?.type === 'episode') ? (currentSource.metadata?.year || '') : (songMetadata.year || '')}
+        title={trackTitle}
+        artist={trackArtist}
+        album={trackAlbum}
+        year={trackYear}
         theme={theme}
       />
       <VolumeControl

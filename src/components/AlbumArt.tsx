@@ -17,9 +17,9 @@ const AlbumArt: React.FC<Props> = ({
   url,
   onPress
 }) => {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const styles = useMemo(() => {
-    const imageSize = width - 48;
+    const imageSize = Math.min(width - 48, Math.round(height * 0.30), 260);
     return StyleSheet.create({
       container: {
         paddingLeft: 24,
@@ -32,7 +32,7 @@ const AlbumArt: React.FC<Props> = ({
         alignSelf: 'center',
       },
     });
-  }, [width]);
+  }, [width, height]);
 
   return (
     <View style={styles.container}>
