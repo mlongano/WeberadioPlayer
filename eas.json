@@ -33,6 +33,10 @@
         "env": {
           "ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES": "ON"
         }
+      },
+      "ios": {
+        "simulator": true,
+        "image": "latest"
       }
     },
     "production": {
@@ -60,6 +64,10 @@
       "android": {
         "track": "production",
         "releaseStatus": "completed"
+      },
+      "ios": {
+        "ascAppId": "6478467829",
+        "appleTeamId": "T666R2XYBA"
       }
     }
   }
