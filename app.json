@@ -80,7 +80,8 @@
       ],
       "expo-font",
       "expo-web-browser",
-      "expo-asset"
+      "expo-asset",
+      "./plugins/withIosPodDeploymentTarget.js"
     ],
     "experiments": {
       "typedRoutes": true
