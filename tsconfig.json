@@ -3,6 +3,10 @@
   "compilerOptions": {
     "jsx": "react-native",
     "strict": true,
+    "types": [
+      "jest",
+      "node"
+    ],
     "paths": {
       "@/*": [
         "./*"

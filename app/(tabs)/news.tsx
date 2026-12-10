@@ -151,7 +151,7 @@ const NewsScreen: React.FC = () => {
     <FlatList
       style={styles.container}
       data={posts}
-      ListHeaderComponent={listHeader}
+      ListHeaderComponent={listHeader ?? undefined}
       renderItem={renderItem}
       ItemSeparatorComponent={renderSeparator}
       keyExtractor={(item) => item.id.toString()}

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { StyleSheet, ScrollView, RefreshControl, View, Image } from 'react-native';
-import { Button, Card, Text, useTheme } from 'react-native-paper';
+import { StyleSheet, ScrollView, RefreshControl, View, Image, Pressable } from 'react-native';
+import { Button, Card, IconButton, Text, useTheme } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import { Config } from '../../src/utils/config';
 import { fetchHeroConfig, queryEpisodes, schoolsFetchAllBasic, strapiFetch } from '../../src/api/fetch';
@@ -10,7 +10,30 @@ import ErrorMessage from '@/src/components/ErrorMessage';
 import SeekBar from '@/src/components/SeekBar';
 import type { AudioSource } from '../../src/services/AudioManager';
 import { useRadioPlayer } from '../../src/hooks/useRadioPlayer';
-import { stripMarkdown } from '../../src/utils/helpers';
+import { useEpisodeStorage } from '../../src/hooks/useEpisodeStorage';
+import {
+  MIN_RESUME_SECONDS,
+  SavedEpisodeMetadata,
+} from '../../src/services/EpisodeStorageService';
+import { formatDuration, stripMarkdown } from '../../src/utils/helpers';
+
+function buildPodcastSource(episode: SavedEpisodeMetadata): AudioSource {
+  return {
+    id: `episode-${episode.slug || episode.audioUrl || episode.title}`,
+    url: episode.audioUrl,
+    title: episode.title,
+    artist: episode.schools || episode.podcastTitle,
+    artwork: episode.imageUrl,
+    type: 'podcast',
+    isLiveStream: false,
+    metadata: {
+      slug: episode.slug ?? '',
+      description: episode.description,
+      schools: episode.schools,
+      podcastTitle: episode.podcastTitle,
+    },
+  };
+}
 
 const PodcastsScreen: React.FC = () => {
   const router = useRouter();
@@ -29,14 +52,17 @@ const PodcastsScreen: React.FC = () => {
     stop,
     seekTo,
   } = useRadioPlayer();
+  const {
+    continueListening,
+    isFavorite,
+    toggleFavorite,
+    getProgress,
+    clearProgress,
+  } = useEpisodeStorage();
 
-  const handlePlay = useCallback(async (index: number) => {
-    const episode = lastSchoolsEpisode[index]?.episode;
-    const school = lastSchoolsEpisode[index]?.school;
-    if (!episode || !school) return;
-
-    const audioUrl = (Config.STRAPI_URL_BASE ?? '') + (episode.audio?.url ?? '');
-    const isCurrentEpisode = currentSource?.url === audioUrl;
+  const toggleEpisodePlayback = useCallback(async (episodeMeta: SavedEpisodeMetadata) => {
+    if (!episodeMeta.audioUrl) return;
+    const isCurrentEpisode = currentSource?.url === episodeMeta.audioUrl;
 
     if (isCurrentEpisode) {
       if (isPlayerPlaying) {
@@ -45,19 +71,27 @@ const PodcastsScreen: React.FC = () => {
         await playPodcast(currentSource);
       }
     } else {
-      const podcastSource: AudioSource = {
-        id: `episode-${episode.slug || episode.title}`,
-        url: audioUrl,
-        title: episode.title,
-        artist: school.short_name,
-        artwork: (Config.STRAPI_URL_BASE ?? '') + (episode.cover?.url ?? ''),
-        type: 'podcast',
-        isLiveStream: false,
-      };
-
-      await playPodcast(podcastSource);
+      await playPodcast(buildPodcastSource(episodeMeta));
     }
-  }, [lastSchoolsEpisode, currentSource, isPlayerPlaying, stop, playPodcast]);
+  }, [currentSource, isPlayerPlaying, stop, playPodcast]);
+
+  const handlePlay = useCallback(async (index: number) => {
+    const episode = lastSchoolsEpisode[index]?.episode;
+    const school = lastSchoolsEpisode[index]?.school;
+    if (!episode || !school) return;
+
+    const audioUrl = (Config.STRAPI_URL_BASE ?? '') + (episode.audio?.url ?? '');
+    const imageUrl = (Config.STRAPI_URL_BASE ?? '') + (episode.cover?.url ?? '');
+    await toggleEpisodePlayback({
+      audioUrl,
+      title: episode.title,
+      description: episode.description ?? '',
+      imageUrl,
+      schools: school.short_name,
+      podcastTitle: episode.podcast?.title || school.short_name,
+      ...(episode.slug ? { slug: episode.slug } : {}),
+    });
+  }, [lastSchoolsEpisode, toggleEpisodePlayback]);
 
   const fetchPodcasts = useCallback(async (isRefresh = false) => {
     if (isRefresh) {
@@ -207,6 +241,88 @@ const PodcastsScreen: React.FC = () => {
       opacity: 0.85,
       marginTop: 2,
     },
+    sectionTitle: {
+      fontWeight: 'bold',
+      marginBottom: 10,
+    },
+    continueScroll: {
+      flexGrow: 0,
+      flexShrink: 0,
+      marginBottom: 20,
+    },
+    continueContent: {
+      gap: 12,
+      paddingRight: 4,
+    },
+    continueCard: {
+      width: 260,
+    },
+    continueCardInner: {
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+    },
+    continueTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    continueNavArea: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    continueThumb: {
+      width: 56,
+      height: 56,
+      borderRadius: 8,
+      backgroundColor: '#6b21a8',
+    },
+    continueTextCol: {
+      flex: 1,
+      marginLeft: 10,
+    },
+    continueTitle: {
+      fontWeight: '600',
+    },
+    continueSub: {
+      color: theme.colors.onSurfaceVariant,
+      marginTop: 2,
+    },
+    continueDismiss: {
+      margin: 0,
+      marginRight: -6,
+      alignSelf: 'flex-start',
+    },
+    progressTrack: {
+      height: 4,
+      borderRadius: 2,
+      marginTop: 8,
+      overflow: 'hidden',
+      backgroundColor: theme.colors.surfaceVariant,
+    },
+    progressFill: {
+      height: '100%',
+      borderRadius: 2,
+      backgroundColor: theme.colors.primary,
+    },
+    continueFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: 4,
+    },
+    continueTime: {
+      color: theme.colors.onSurfaceVariant,
+    },
+    continuePlayBtn: {
+      margin: 0,
+    },
+    schoolResumeWrap: {
+      marginTop: 8,
+    },
+    schoolResumeText: {
+      color: theme.colors.primary,
+      marginBottom: 2,
+    },
   }), [theme]);
 
   if (loading) {
@@ -240,6 +356,125 @@ const PodcastsScreen: React.FC = () => {
           </View>
         </View>
       ) : null}
+      {continueListening.length > 0 ? (
+        <View>
+          <Text variant="titleMedium" style={styles.sectionTitle}>
+            Continua ad ascoltare
+          </Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.continueScroll}
+            contentContainerStyle={styles.continueContent}
+          >
+            {continueListening.map((entry) => {
+              const ep = entry.episode;
+              const isEntryCurrent = currentSource?.url === ep.audioUrl;
+              const isEntryPlaying = isPlayerPlaying && isEntryCurrent;
+              const progressRatio =
+                entry.durationSeconds > 0
+                  ? Math.min(1, Math.max(0, entry.positionSeconds / entry.durationSeconds))
+                  : 0;
+              const openContinueEpisode = () => {
+                router.push({
+                  pathname: '/episode',
+                  params: {
+                    title: ep.title,
+                    description: ep.description,
+                    audioUrl: ep.audioUrl,
+                    imageUrl: ep.imageUrl,
+                    schools: ep.schools,
+                    podcastTitle: ep.podcastTitle,
+                    ...(ep.slug ? { slug: ep.slug } : {}),
+                  },
+                });
+              };
+
+              return (
+                <Card key={ep.audioUrl} style={styles.continueCard}>
+                  <Card.Content style={styles.continueCardInner}>
+                    <View style={styles.continueTopRow}>
+                      <Pressable
+                        onPress={openContinueEpisode}
+                        style={styles.continueNavArea}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Apri ${ep.title}`}
+                      >
+                        <Image
+                          source={{ uri: ep.imageUrl }}
+                          style={styles.continueThumb}
+                        />
+                        <View style={styles.continueTextCol}>
+                          <Text
+                            variant="titleSmall"
+                            numberOfLines={2}
+                            style={styles.continueTitle}
+                          >
+                            {ep.title}
+                          </Text>
+                          {ep.schools || ep.podcastTitle ? (
+                            <Text
+                              variant="bodySmall"
+                              numberOfLines={1}
+                              style={styles.continueSub}
+                            >
+                              {ep.schools || ep.podcastTitle}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </Pressable>
+                      <IconButton
+                        icon="close"
+                        size={18}
+                        style={styles.continueDismiss}
+                        onPress={() => clearProgress(ep.audioUrl)}
+                        accessibilityLabel="Rimuovi da Continua ad ascoltare"
+                      />
+                    </View>
+                    <View
+                      style={styles.progressTrack}
+                      accessibilityRole="progressbar"
+                      accessibilityValue={{
+                        min: 0,
+                        max: 100,
+                        now: Math.round(progressRatio * 100),
+                      }}
+                    >
+                      <View
+                        style={[
+                          styles.progressFill,
+                          { width: `${Math.round(progressRatio * 100)}%` },
+                        ]}
+                      />
+                    </View>
+                    <View style={styles.continueFooter}>
+                      <Text variant="labelSmall" style={styles.continueTime}>
+                        {entry.durationSeconds > 0
+                          ? `${formatDuration(entry.positionSeconds)} / ${formatDuration(entry.durationSeconds)}`
+                          : formatDuration(entry.positionSeconds)}
+                      </Text>
+                      <IconButton
+                        icon={isEntryPlaying ? 'pause-circle' : 'play-circle'}
+                        size={26}
+                        iconColor={theme.colors.primary}
+                        style={styles.continuePlayBtn}
+                        onPress={() => {
+                          void toggleEpisodePlayback(ep);
+                        }}
+                        accessibilityLabel={
+                          isEntryPlaying
+                            ? `Metti in pausa ${ep.title}`
+                            : `Riprendi ${ep.title}`
+                        }
+                      />
+                    </View>
+                  </Card.Content>
+                </Card>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
       {lastSchoolsEpisode.map((item, index) => {
         const episode = item?.episode;
         const school = item?.school;
@@ -251,6 +486,17 @@ const PodcastsScreen: React.FC = () => {
         const isCurrentEpisode = currentSource?.url === audioUrl;
         const isPlaying = isPlayerPlaying && isCurrentEpisode;
         const previewText = stripMarkdown(episode.description);
+        const savedProgress = getProgress(audioUrl);
+        const favorited = isFavorite(audioUrl);
+        const episodeMetadata: SavedEpisodeMetadata = {
+          audioUrl,
+          title: episode.title,
+          description: episode.description ?? '',
+          imageUrl: coverImageUrl,
+          schools: school.short_name,
+          podcastTitle: episode.podcast?.title || school.short_name,
+          ...(episode.slug ? { slug: episode.slug } : {}),
+        };
         const openDetails = () => {
           router.push({
             pathname: '/episode',
@@ -290,6 +536,52 @@ const PodcastsScreen: React.FC = () => {
                   {previewText}
                 </Text>
               ) : null}
+              {!isCurrentEpisode &&
+              savedProgress &&
+              savedProgress.positionSeconds >= MIN_RESUME_SECONDS ? (
+                <View style={styles.schoolResumeWrap}>
+                  <Text variant="labelSmall" style={styles.schoolResumeText}>
+                    Riprendi da {formatDuration(savedProgress.positionSeconds)}
+                  </Text>
+                  {savedProgress.durationSeconds > 0 ? (
+                    <View
+                      style={styles.progressTrack}
+                      accessibilityRole="progressbar"
+                      accessibilityValue={{
+                        min: 0,
+                        max: 100,
+                        now: Math.round(
+                          Math.min(
+                            1,
+                            Math.max(
+                              0,
+                              savedProgress.positionSeconds / savedProgress.durationSeconds,
+                            ),
+                          ) * 100,
+                        ),
+                      }}
+                    >
+                      <View
+                        style={[
+                          styles.progressFill,
+                          {
+                            width: `${Math.round(
+                              Math.min(
+                                1,
+                                Math.max(
+                                  0,
+                                  savedProgress.positionSeconds /
+                                    savedProgress.durationSeconds,
+                                ),
+                              ) * 100,
+                            )}%`,
+                          },
+                        ]}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
               {isCurrentEpisode && (
                 <SeekBar
                   onSeek={(time: number) => {
@@ -303,10 +595,26 @@ const PodcastsScreen: React.FC = () => {
               )}
             </Card.Content>
             <Card.Actions>
+              <IconButton
+                icon={favorited ? 'bookmark' : 'bookmark-outline'}
+                iconColor={favorited ? theme.colors.primary : theme.colors.onSurfaceVariant}
+                onPress={(e) => {
+                  e?.stopPropagation?.();
+                  toggleFavorite(episodeMetadata);
+                }}
+                accessibilityLabel={
+                  favorited
+                    ? `Rimuovi ${episode.title} dai preferiti`
+                    : `Salva ${episode.title} nei preferiti`
+                }
+              />
               <Button
                 mode="outlined"
                 icon="open-in-new"
-                onPress={openDetails}
+                onPress={(e) => {
+                  e?.stopPropagation?.();
+                  openDetails();
+                }}
                 accessibilityLabel={`Dettagli di ${episode.title}`}
               >
                 Dettagli
@@ -315,7 +623,10 @@ const PodcastsScreen: React.FC = () => {
                 icon={isPlaying ? 'stop' : 'play'}
                 mode="elevated"
                 loading={isCurrentEpisode && isBuffering && isPlayerPlaying}
-                onPress={() => handlePlay(index)}
+                onPress={(e) => {
+                  e?.stopPropagation?.();
+                  void handlePlay(index);
+                }}
                 buttonColor={theme.colors.primary}
                 textColor={theme.colors.onPrimary}
                 accessibilityLabel={isPlaying ? `Ferma ${episode.title}` : `Riproduci ${episode.title}`}

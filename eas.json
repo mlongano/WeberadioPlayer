@@ -36,7 +36,7 @@
       },
       "ios": {
         "simulator": true,
-        "image": "sdk-55"
+        "image": "latest"
       }
     },
     "production": {
@@ -55,7 +55,7 @@
         }
       },
       "ios": {
-        "image": "sdk-55"
+        "image": "latest"
       }
     }
   },

@@ -6,6 +6,9 @@ import SeekBar from './SeekBar';
 import { EpisodeCardProps } from '@/types';
 import type { AudioSource } from '@/src/services/AudioManager';
 import { useRadioPlayer } from '@/src/hooks/useRadioPlayer';
+import { useEpisodeStorage } from '@/src/hooks/useEpisodeStorage';
+import { MIN_RESUME_SECONDS } from '@/src/services/EpisodeStorageService';
+import { formatDuration } from '@/src/utils/helpers';
 
 export default function EpisodeCard({
   title,
@@ -26,9 +29,22 @@ export default function EpisodeCard({
     stop,
     seekTo,
   } = useRadioPlayer();
+  const { getProgress, isFavorite, toggleFavorite } = useEpisodeStorage();
+  const savedProgress = getProgress(audioUrl);
+  const favorited = isFavorite(audioUrl);
   const isCurrentEpisode = currentSource?.url === audioUrl;
   const isPlaying = isPlayerPlaying && isCurrentEpisode;
   const isEpisodeBuffering = isPlaying && isBuffering;
+  const displayedPosition = isCurrentEpisode
+    ? currentTime
+    : (savedProgress?.positionSeconds ?? 0);
+  const displayedDuration = isCurrentEpisode
+    ? duration
+    : (savedProgress?.durationSeconds ?? 0);
+  const canResumeSaved =
+    !isPlaying &&
+    !isCurrentEpisode &&
+    Boolean(savedProgress && savedProgress.positionSeconds >= MIN_RESUME_SECONDS);
 
   function seek(time: number) {
     if (isCurrentEpisode) {
@@ -38,13 +54,19 @@ export default function EpisodeCard({
 
   async function togglePlayback() {
     const episodeSource: AudioSource = {
-      id: `episode-${slug || title}`,
+      id: `episode-${slug || audioUrl || title}`,
       url: audioUrl,
       title: title,
       artist: cardTitle,
       artwork: imageUrl,
       type: 'episode',
       isLiveStream: false,
+      metadata: {
+        slug: slug ?? '',
+        description: description ?? '',
+        schools: cardSubtitle,
+        podcastTitle: cardTitle,
+      },
     };
 
     if (isPlaying) {
@@ -53,6 +75,18 @@ export default function EpisodeCard({
       await playPodcast(episodeSource);
     }
   }
+
+  const handleToggleFavorite = useCallback(() => {
+    toggleFavorite({
+      audioUrl,
+      title,
+      description: description ?? '',
+      imageUrl,
+      schools: cardSubtitle,
+      podcastTitle: cardTitle,
+      ...(slug ? { slug } : {}),
+    });
+  }, [toggleFavorite, audioUrl, title, description, imageUrl, cardSubtitle, cardTitle, slug]);
 
   const handleShare = useCallback(async () => {
     const shareUrl = slug ? `https://webe.radio/episodes/${slug}` : 'https://webe.radio';
@@ -113,9 +147,11 @@ export default function EpisodeCard({
     playButton: {
       flex: 1,
     },
-    shareButton: {
+    actionsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
       marginBottom: 20,
-      alignSelf: 'flex-start',
     },
     subtitle: {
       fontSize: 16,
@@ -156,9 +192,9 @@ export default function EpisodeCard({
       />
       <SeekBar
         onSeek={seek}
-        trackLength={isCurrentEpisode ? duration : 0}
+        trackLength={displayedDuration}
         onSlidingStart={() => {}}
-        currentPosition={isCurrentEpisode ? currentTime : 0}
+        currentPosition={displayedPosition}
         theme={theme}
       />
 
@@ -177,9 +213,19 @@ export default function EpisodeCard({
           loading={isEpisodeBuffering}
           onPress={togglePlayback}
           icon={isPlaying ? 'pause' : 'play'}
-          accessibilityLabel={isPlaying ? `Metti in pausa ${title}` : `Riproduci ${title}`}
+          accessibilityLabel={
+            isPlaying
+              ? `Metti in pausa ${title}`
+              : canResumeSaved
+                ? `Riprendi ${title} da ${formatDuration(savedProgress!.positionSeconds)}`
+                : `Riproduci ${title}`
+          }
         >
-          {isPlaying ? 'Pausa' : 'Play'}
+          {isPlaying
+            ? 'Pausa'
+            : canResumeSaved
+              ? `Riprendi (${formatDuration(savedProgress!.positionSeconds)})`
+              : 'Play'}
         </Button>
         <IconButton
           icon="fast-forward-10"
@@ -193,16 +239,26 @@ export default function EpisodeCard({
         />
       </View>
 
-      <Button
-        style={styles.shareButton}
-        mode="outlined"
-        icon="share-variant"
-        compact
-        onPress={handleShare}
-        accessibilityLabel={`Condividi episodio ${title}`}
-      >
-        Condividi
-      </Button>
+      <View style={styles.actionsRow}>
+        <Button
+          mode={favorited ? 'contained-tonal' : 'outlined'}
+          icon={favorited ? 'bookmark' : 'bookmark-outline'}
+          compact
+          onPress={handleToggleFavorite}
+          accessibilityLabel={favorited ? `Rimuovi ${title} dai preferiti` : `Salva ${title} nei preferiti`}
+        >
+          {favorited ? 'Salvato' : 'Salva'}
+        </Button>
+        <Button
+          mode="outlined"
+          icon="share-variant"
+          compact
+          onPress={handleShare}
+          accessibilityLabel={`Condividi episodio ${title}`}
+        >
+          Condividi
+        </Button>
+      </View>
 
       <Text style={styles.titlePodcast} variant="titleMedium">
         {title}

@@ -4,7 +4,7 @@ const MARKER = '# [withIosPodDeploymentTarget] Clamp pod targets for Xcode 27+';
 
 /**
  * Injects a CocoaPods post_install clamp raising IPHONEOS_DEPLOYMENT_TARGET
- * on all Pod targets (including resource bundle targets) to at least 15.1
+ * on all Pod targets (including resource bundle targets) to at least 16.4
  * so Xcode 27+ builds succeed cleanly.
  */
 function applyPodfilePatch(contents) {
@@ -23,7 +23,7 @@ function applyPodfilePatch(contents) {
   const snippet = [
     '',
     `    ${MARKER}`,
-    "    min_ios = (podfile_properties['ios.deploymentTarget'] || '15.1').to_f",
+    "    min_ios = (podfile_properties['ios.deploymentTarget'] || '16.4').to_f",
     '    projects = [installer.pods_project] + (installer.respond_to?(:generated_projects) ? installer.generated_projects : [])',
     '    projects.uniq.each do |project|',
     '      project.targets.each do |target|',

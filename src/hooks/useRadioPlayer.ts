@@ -2,7 +2,11 @@ import { useSyncExternalStore, useCallback, useMemo } from 'react';
 import { audioManager } from '../services/AudioManager';
 
 export function useRadioPlayer() {
-  const state = useSyncExternalStore(audioManager.subscribe, audioManager.getSnapshot);
+  const state = useSyncExternalStore(
+    audioManager.subscribe,
+    audioManager.getSnapshot,
+    audioManager.getSnapshot,
+  );
 
   const playRadio = useCallback(
     (source: Parameters<typeof audioManager.playRadio>[0]) => audioManager.playRadio(source),

@@ -1,4 +1,4 @@
-import { AudioManager, MetadataServiceAdapter } from '../AudioManager';
+import { AudioManager, MetadataServiceAdapter, ProgressStoreAdapter } from '../AudioManager';
 import {
   AudioEngine,
   AudioEngineStatus,
@@ -63,6 +63,15 @@ function createMockMetadataService() {
       listeners.forEach((cb) => cb(metadata));
     },
   };
+}
+
+function createMockProgressStore(initialResume = 0) {
+  const store: jest.Mocked<ProgressStoreAdapter> = {
+    getResumePosition: jest.fn().mockReturnValue(initialResume),
+    saveProgress: jest.fn(),
+    clearProgress: jest.fn(),
+  };
+  return store;
 }
 
 const radioSource: AudioSource = {
@@ -529,5 +538,165 @@ describe('AudioManager', () => {
     await jest.advanceTimersByTimeAsync(20000);
     expect(engine.loadAndPlay).toHaveBeenCalledTimes(1);
     expect(manager.getSnapshot().isPlaying).toBe(false);
+  });
+
+  it('auto-seeks to saved resume position once loaded without overwriting progress with 0', async () => {
+    const { engine, emitStatus } = createMockEngine();
+    const { service } = createMockMetadataService();
+    const progressStore = createMockProgressStore(75);
+    const manager = new AudioManager(engine, service, {
+      debounceMs: 0,
+      progressStore,
+      progressSaveIntervalSeconds: 5,
+    });
+
+    await manager.playPodcast({
+      ...podcastSource,
+      metadata: {
+        slug: 'episodio-1',
+        description: 'Descrizione test',
+        schools: 'ITT Marconi',
+        podcastTitle: 'Podcast Marconi',
+      },
+    });
+
+    // While waiting for load, initial state keeps saved position 75
+    expect(manager.getSnapshot().currentTime).toBe(75);
+
+    // Pre-load status with currentTime: 0 must NOT clobber saved position or save 0
+    emitStatus({
+      isPlaying: false,
+      isBuffering: true,
+      isLoaded: false,
+      currentTime: 0,
+      duration: 0,
+      didJustFinish: false,
+    });
+    expect(manager.getSnapshot().currentTime).toBe(75);
+    expect(engine.seekTo).not.toHaveBeenCalled();
+    expect(progressStore.saveProgress).not.toHaveBeenCalled();
+
+    // Once loaded with duration, AudioManager seeks to saved position (75s)
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 0,
+      duration: 300,
+      didJustFinish: false,
+    });
+    expect(engine.seekTo).toHaveBeenCalledWith(75);
+    expect(manager.getSnapshot().currentTime).toBe(75);
+    expect(manager.getSnapshot().duration).toBe(300);
+
+    // Subsequent status update saves throttled progress
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 82,
+      duration: 300,
+      didJustFinish: false,
+    });
+    expect(progressStore.saveProgress).toHaveBeenCalledWith({
+      episode: {
+        audioUrl: podcastSource.url,
+        title: podcastSource.title,
+        description: 'Descrizione test',
+        imageUrl: podcastSource.artwork,
+        schools: 'ITT Marconi',
+        podcastTitle: 'Podcast Marconi',
+        slug: 'episodio-1',
+      },
+      positionSeconds: 82,
+      durationSeconds: 300,
+    });
+  });
+
+  it('throttles progress saves during playback, flushes on stop/seek/switch, and clears on finish', async () => {
+    const { engine, emitStatus } = createMockEngine();
+    const { service } = createMockMetadataService();
+    const progressStore = createMockProgressStore(0);
+    const manager = new AudioManager(engine, service, {
+      debounceMs: 0,
+      progressStore,
+      progressSaveIntervalSeconds: 5,
+    });
+
+    await manager.playPodcast(podcastSource);
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 2,
+      duration: 200,
+      didJustFinish: false,
+    });
+    expect(progressStore.saveProgress).not.toHaveBeenCalled();
+
+    // Passing 5s threshold triggers save
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 6,
+      duration: 200,
+      didJustFinish: false,
+    });
+    expect(progressStore.saveProgress).toHaveBeenCalledTimes(1);
+
+    // Within 5s threshold -> throttled
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 9,
+      duration: 200,
+      didJustFinish: false,
+    });
+    expect(progressStore.saveProgress).toHaveBeenCalledTimes(1);
+
+    // Explicit seekTo flushes immediately
+    await manager.seekTo(45);
+    expect(progressStore.saveProgress).toHaveBeenCalledTimes(2);
+    expect(progressStore.saveProgress).toHaveBeenLastCalledWith(
+      expect.objectContaining({ positionSeconds: 45 }),
+    );
+
+    // Pausing/stopping podcast flushes current position
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 47,
+      duration: 200,
+      didJustFinish: false,
+    });
+    await manager.stop();
+    expect(progressStore.saveProgress).toHaveBeenCalledTimes(3);
+    expect(progressStore.saveProgress).toHaveBeenLastCalledWith(
+      expect.objectContaining({ positionSeconds: 47 }),
+    );
+
+    // Switching from paused podcast to radio flushes first
+    await manager.playRadio(radioSource);
+    expect(progressStore.saveProgress).toHaveBeenCalledTimes(4);
+
+    // Playing podcast to completion clears saved progress
+    const podcast2: AudioSource = {
+      ...podcastSource,
+      id: 'podcast-2',
+      url: 'https://api.webe.radio/uploads/ep2.mp3',
+    };
+    await manager.playPodcast(podcast2);
+    emitStatus({
+      isPlaying: false,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 200,
+      duration: 200,
+      didJustFinish: true,
+    });
+    expect(progressStore.clearProgress).toHaveBeenCalledWith(podcast2.url);
   });
 });

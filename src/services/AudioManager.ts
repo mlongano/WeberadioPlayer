@@ -10,6 +10,10 @@ import {
   isDefaultCoverUrl,
   SongMetadata,
 } from './IcecastMetadataService';
+import {
+  episodeStorageService,
+  SavedEpisodeMetadata,
+} from './EpisodeStorageService';
 
 export type {
   AudioEngine,
@@ -36,11 +40,23 @@ export interface MetadataServiceAdapter {
   stopPolling(): void;
 }
 
+export interface ProgressStoreAdapter {
+  getResumePosition(audioUrl: string): number;
+  saveProgress(input: {
+    episode: SavedEpisodeMetadata;
+    positionSeconds: number;
+    durationSeconds: number;
+  }): void;
+  clearProgress(audioUrl: string): void;
+}
+
 export interface AudioManagerOptions {
   debounceMs?: number;
   reconnectBaseDelayMs?: number;
   maxReconnectAttempts?: number;
   stallTimeoutMs?: number;
+  progressStore?: ProgressStoreAdapter;
+  progressSaveIntervalSeconds?: number;
 }
 
 const DEFAULT_DEBOUNCE_MS = 300;
@@ -48,6 +64,7 @@ const PENDING_PLAY_TIMEOUT_MS = 4000;
 const DEFAULT_RECONNECT_BASE_DELAY_MS = 2000;
 const DEFAULT_MAX_RECONNECT_ATTEMPTS = 3;
 const DEFAULT_STALL_TIMEOUT_MS = 12000;
+const DEFAULT_PROGRESS_SAVE_INTERVAL_SECONDS = 5;
 
 function isRadioSource(source: AudioSource | null): boolean {
   return Boolean(source && (source.type === 'radio' || source.isLiveStream));
@@ -72,6 +89,18 @@ function buildPodcastMetadata(source: AudioSource): AudioLockScreenMetadata {
   };
 }
 
+function buildProgressEpisode(source: AudioSource): SavedEpisodeMetadata {
+  return {
+    audioUrl: source.url,
+    title: source.title,
+    description: source.metadata?.description ?? '',
+    imageUrl: source.artwork ?? '',
+    schools: source.metadata?.schools ?? source.artist ?? '',
+    podcastTitle: source.metadata?.podcastTitle ?? source.artist ?? '',
+    ...(source.metadata?.slug ? { slug: source.metadata.slug } : {}),
+  };
+}
+
 export class AudioManager {
   private state: AudioState = {
     isPlaying: false,
@@ -86,6 +115,8 @@ export class AudioManager {
   private engine: AudioEngine | null = null;
   private statusUnsubscribe: (() => void) | null = null;
   private metadataService: MetadataServiceAdapter;
+  private progressStore?: ProgressStoreAdapter;
+  private progressSaveIntervalSeconds: number;
   private debounceMs: number;
   private reconnectBaseDelayMs: number;
   private maxReconnectAttempts: number;
@@ -94,6 +125,9 @@ export class AudioManager {
   private loadedSourceId: string | null = null;
   private pendingPlay = false;
   private pendingPlayTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingInitialSeek: { sourceId: string; position: number } | null = null;
+  private lastPersistedUrl: string | null = null;
+  private lastPersistedTime = 0;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private stallTimer: ReturnType<typeof setTimeout> | null = null;
@@ -105,6 +139,9 @@ export class AudioManager {
     options?: AudioManagerOptions
   ) {
     this.metadataService = metadataService;
+    this.progressStore = options?.progressStore;
+    this.progressSaveIntervalSeconds =
+      options?.progressSaveIntervalSeconds ?? DEFAULT_PROGRESS_SAVE_INTERVAL_SECONDS;
     this.debounceMs = options?.debounceMs ?? DEFAULT_DEBOUNCE_MS;
     this.reconnectBaseDelayMs =
       options?.reconnectBaseDelayMs ?? DEFAULT_RECONNECT_BASE_DELAY_MS;
@@ -191,6 +228,36 @@ export class AudioManager {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+  }
+
+  private persistCurrentPodcastProgress(force = false): void {
+    const source = this.state.currentSource;
+    if (
+      !this.progressStore ||
+      !source ||
+      isRadioSource(source) ||
+      this.pendingInitialSeek !== null
+    ) {
+      return;
+    }
+
+    const currentTime = this.state.currentTime;
+    const elapsedSinceSave = Math.abs(currentTime - this.lastPersistedTime);
+    if (
+      !force &&
+      this.lastPersistedUrl === source.url &&
+      elapsedSinceSave < this.progressSaveIntervalSeconds
+    ) {
+      return;
+    }
+
+    this.lastPersistedUrl = source.url;
+    this.lastPersistedTime = currentTime;
+    this.progressStore.saveProgress({
+      episode: buildProgressEpisode(source),
+      positionSeconds: currentTime,
+      durationSeconds: this.state.duration,
+    });
   }
 
   private getEffectiveRadioFallback(sourceArtwork?: string): string | undefined {
@@ -339,6 +406,10 @@ export class AudioManager {
     if (this.isDebounced()) return;
     if (this.state.currentSource?.id === source.id && this.state.isPlaying) return;
 
+    this.persistCurrentPodcastProgress(true);
+    this.pendingInitialSeek = null;
+    this.lastPersistedUrl = null;
+    this.lastPersistedTime = 0;
     this.clearReconnectTimers();
     this.reconnectAttempts = 0;
 
@@ -392,11 +463,34 @@ export class AudioManager {
     if (this.isDebounced()) return;
     if (this.state.currentSource?.id === source.id && this.state.isPlaying) return;
 
+    if (
+      this.state.currentSource &&
+      !isRadioSource(this.state.currentSource) &&
+      this.state.currentSource.url !== source.url
+    ) {
+      this.persistCurrentPodcastProgress(true);
+    }
+
     this.clearReconnectTimers();
     this.reconnectAttempts = 0;
 
     const isResume =
       this.loadedSourceId === source.id && this.state.currentSource?.url === source.url;
+
+    let initialTime = isResume ? this.state.currentTime : 0;
+    if (!isResume) {
+      const savedPos = this.progressStore?.getResumePosition(source.url) ?? 0;
+      if (savedPos > 0) {
+        this.pendingInitialSeek = { sourceId: source.id, position: savedPos };
+        this.lastPersistedUrl = source.url;
+        this.lastPersistedTime = savedPos;
+        initialTime = savedPos;
+      } else {
+        this.pendingInitialSeek = null;
+        this.lastPersistedUrl = source.url;
+        this.lastPersistedTime = 0;
+      }
+    }
 
     this.metadataService.stopPolling();
     this.state = {
@@ -404,7 +498,7 @@ export class AudioManager {
       currentSource: source,
       isPlaying: true,
       isBuffering: !isResume,
-      currentTime: isResume ? this.state.currentTime : 0,
+      currentTime: initialTime,
       duration: isResume ? this.state.duration : 0,
     };
     this.emitChange();
@@ -430,6 +524,7 @@ export class AudioManager {
       }
     } catch (error) {
       this.clearPendingPlay();
+      this.pendingInitialSeek = null;
       if (!isResume) {
         this.loadedSourceId = null;
       }
@@ -453,6 +548,7 @@ export class AudioManager {
     const isRadio = isRadioSource(this.state.currentSource);
 
     if (isRadio) {
+      this.pendingInitialSeek = null;
       this.metadataService.stopPolling();
       this.loadedSourceId = null;
       this.state = {
@@ -469,6 +565,8 @@ export class AudioManager {
         if (__DEV__) console.log('Error stopping radio:', error);
       }
     } else {
+      this.pendingInitialSeek = null;
+      this.persistCurrentPodcastProgress(true);
       this.state = {
         ...this.state,
         isPlaying: false,
@@ -504,10 +602,12 @@ export class AudioManager {
         ? Math.max(0, Math.min(seconds, this.state.duration))
         : Math.max(0, seconds);
 
+    this.pendingInitialSeek = null;
     if (this.state.currentTime !== clamped) {
       this.state = { ...this.state, currentTime: clamped };
       this.emitChange();
     }
+    this.persistCurrentPodcastProgress(true);
 
     try {
       await this.getEngine().seekTo(clamped);
@@ -551,10 +651,15 @@ export class AudioManager {
         return;
       }
 
+      const finishedSource = this.state.currentSource;
       this.clearPendingPlay();
       this.clearReconnectTimers();
+      this.pendingInitialSeek = null;
       this.loadedSourceId = null;
+      this.lastPersistedUrl = null;
+      this.lastPersistedTime = 0;
       this.metadataService.stopPolling();
+      this.progressStore?.clearProgress(finishedSource.url);
       this.state = {
         ...this.state,
         isPlaying: false,
@@ -572,6 +677,58 @@ export class AudioManager {
         this.reconnectAttempts = 0;
         this.clearReconnectTimers();
       }
+    }
+
+    if (
+      !isRadio &&
+      this.pendingInitialSeek &&
+      this.pendingInitialSeek.sourceId === this.state.currentSource.id
+    ) {
+      let nextDuration = this.state.duration;
+      if (
+        Number.isFinite(status.duration) &&
+        status.duration > 0 &&
+        Math.abs(status.duration - this.state.duration) >= 0.5
+      ) {
+        nextDuration = status.duration;
+      }
+      const nextIsPlaying = this.pendingPlay ? true : status.isPlaying;
+
+      if (status.isLoaded || status.duration > 0 || status.isPlaying) {
+        const targetPos = this.pendingInitialSeek.position;
+        this.pendingInitialSeek = null;
+        const clamped =
+          nextDuration > 0
+            ? Math.min(targetPos, Math.max(0, nextDuration - 2))
+            : targetPos;
+        this.lastPersistedUrl = this.state.currentSource.url;
+        this.lastPersistedTime = clamped;
+        this.state = {
+          ...this.state,
+          isPlaying: nextIsPlaying,
+          isBuffering: status.isBuffering,
+          currentTime: clamped,
+          duration: nextDuration,
+        };
+        this.emitChange();
+        void this.getEngine().seekTo(clamped);
+        return;
+      }
+
+      if (
+        nextIsPlaying !== this.state.isPlaying ||
+        status.isBuffering !== this.state.isBuffering ||
+        nextDuration !== this.state.duration
+      ) {
+        this.state = {
+          ...this.state,
+          isPlaying: nextIsPlaying,
+          isBuffering: status.isBuffering,
+          duration: nextDuration,
+        };
+        this.emitChange();
+      }
+      return;
     }
 
     const isRadioRecovering =
@@ -637,6 +794,10 @@ export class AudioManager {
       };
       this.emitChange();
     }
+
+    if (!isRadio) {
+      this.persistCurrentPodcastProgress(false);
+    }
   };
 
   private handleLiveMetadata = (metadata: SongMetadata): void => {
@@ -648,4 +809,6 @@ export class AudioManager {
   };
 }
 
-export const audioManager = new AudioManager();
+export const audioManager = new AudioManager(undefined, icecastMetadataService, {
+  progressStore: episodeStorageService,
+});

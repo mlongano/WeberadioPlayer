@@ -1,8 +1,8 @@
 import React, { useCallback } from 'react';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
-import { BottomTabBar, BottomTabBarProps } from '@react-navigation/bottom-tabs';
-import { Link, Tabs } from 'expo-router';
-import { Pressable, View } from 'react-native';
+import { Link } from 'expo-router';
+import { BottomTabBar, BottomTabBarProps, Tabs } from 'expo-router/js-tabs';
+import { Pressable, View, type ColorValue } from 'react-native';
 
 import Colors from '@/constants/Colors';
 import MiniPlayer from '@/src/components/MiniPlayer';
@@ -12,9 +12,20 @@ import { useClientOnlyValue } from '@/src/components/useClientOnlyValue';
 // You can explore the built-in icon families and icons on the web at https://icons.expo.fyi/
 function TabBarIcon(props: {
   name: React.ComponentProps<typeof FontAwesome>['name'];
-  color: string;
+  color: ColorValue | null | undefined;
 }) {
-  return <FontAwesome size={28} style={{ marginBottom: -3 }} {...props} />;
+  const iconColor =
+    props.color == null || typeof props.color === 'number'
+      ? undefined
+      : props.color;
+  return (
+    <FontAwesome
+      size={28}
+      style={{ marginBottom: -3 }}
+      name={props.name}
+      color={iconColor}
+    />
+  );
 }
 
 export default function TabLayout() {

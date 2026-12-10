@@ -2,25 +2,24 @@
   "expo": {
     "name": "WeBeRadioApp",
     "slug": "webe-radio-app",
-    "version": "5.3.0",
+    "version": "5.4.0",
     "orientation": "default",
     "icon": "./app/assets/logo.png",
     "scheme": "webe",
     "userInterfaceStyle": "automatic",
-    "splash": {
-      "image": "./app/assets/logo.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
-    },
     "assetBundlePatterns": [
       "**/*"
     ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "radio.webe.app",
-      "buildNumber": "2.5.1",
+      "buildNumber": "2.6.0",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleDevelopmentRegion": "it",
+        "CFBundleLocalizations": [
+          "it"
+        ],
         "UIBackgroundModes": [
           "audio"
         ]
@@ -32,7 +31,7 @@
         "backgroundColor": "#ffffff"
       },
       "package": "radio.webe.app",
-      "versionCode": 33,
+      "versionCode": 34,
       "permissions": [
         "android.permission.WAKE_LOCK",
         "android.permission.FOREGROUND_SERVICE",
@@ -59,31 +58,30 @@
         "expo-build-properties",
         {
           "android": {
-            "enableProguardInReleaseBuilds": true,
-            "proguardMinifyEnabled": true,
+            "enableMinifyInReleaseBuilds": true,
             "packagingOptions": {
               "pickFirst": [
                 "**/libc++_shared.so",
                 "**/libjsc.so"
               ]
-            },
-            "compileSdkVersion": 36,
-            "targetSdkVersion": 36,
-            "buildToolsVersion": "36.0.0",
-            "supportLargeHeap": true,
-            "enableSeparateBuildPerCPUArchitecture": false,
-            "universalApk": false,
-            "enableMinifyInReleaseBuilds": true,
-            "resizableActivity": true
+            }
           },
           "ios": {
-            "deploymentTarget": "16.0"
+            "deploymentTarget": "16.4"
           }
         }
       ],
       "expo-font",
       "expo-web-browser",
       "expo-asset",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./app/assets/logo.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff"
+        }
+      ],
       "./plugins/withIosPodDeploymentTarget.js"
     ],
     "experiments": {

@@ -9,6 +9,7 @@ import React, { useEffect } from 'react';
 import { Provider as PaperProvider } from 'react-native-paper';
 import { MD3DarkTheme, MD3LightTheme } from 'react-native-paper';
 import { audioManager } from '../src/services/AudioManager';
+import { episodeStorageService } from '../src/services/EpisodeStorageService';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -31,6 +32,9 @@ export default function RootLayout() {
   useEffect(() => {
     audioManager.initialize().catch((err) => {
       if (__DEV__) console.error('Error initializing audio:', err);
+    });
+    episodeStorageService.hydrate().catch((err) => {
+      if (__DEV__) console.error('Error hydrating episode storage:', err);
     });
   }, []);
 

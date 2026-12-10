@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback, useDeferredValue } from 'react';
 
-import { View, Image, ScrollView, StyleSheet } from 'react-native';
+import { FlatList, View, Image, ScrollView, StyleSheet } from 'react-native';
 import {
   Text,
   useTheme,
@@ -24,9 +24,14 @@ import ErrorMessage from '@/src/components/ErrorMessage';
 
 import { useRouter } from 'expo-router';
 import { EpisodeQuery, SchoolQuery } from '../../src/api/types';
-import { FlatList, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { stripMarkdown } from '../../src/utils/helpers';
+import { Config } from '../../src/utils/config';
+import { useEpisodeStorage } from '../../src/hooks/useEpisodeStorage';
+import {
+  MIN_RESUME_SECONDS,
+  normalizeEpisodeKey,
+} from '../../src/services/EpisodeStorageService';
+import { formatDuration, stripMarkdown } from '../../src/utils/helpers';
 
 type Episode = {
   title: string;
@@ -64,6 +69,14 @@ const ExploreScreen: React.FC = () => {
   const [episodes, setEpisodes] = useState<EpisodeQuery[]>([]);
   const [schools, setSchools] = useState<SchoolFilterOption[]>([]);
   const [selectedSchoolSlug, setSelectedSchoolSlug] = useState<string | null>(null);
+  const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
+  const {
+    favoritesByUrl,
+    favoritesCount,
+    isFavorite,
+    toggleFavorite,
+    getProgress,
+  } = useEpisodeStorage();
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -168,6 +181,29 @@ const ExploreScreen: React.FC = () => {
       marginTop: 6,
       color: theme.colors.onSurfaceVariant,
     },
+    progressWrap: {
+      marginTop: 8,
+    },
+    progressCaption: {
+      color: theme.colors.primary,
+      marginBottom: 4,
+    },
+    progressTrack: {
+      height: 4,
+      borderRadius: 2,
+      overflow: 'hidden',
+      backgroundColor: theme.colors.surfaceVariant,
+    },
+    progressFill: {
+      height: '100%',
+      borderRadius: 2,
+      backgroundColor: theme.colors.primary,
+    },
+    emptySubtitle: {
+      marginTop: 6,
+      textAlign: 'center',
+      color: theme.colors.onSurfaceVariant,
+    },
     scrollTopButton: {
       position: 'absolute',
       bottom: 8,
@@ -214,29 +250,48 @@ const ExploreScreen: React.FC = () => {
     findAllMatches: true,
   }), []);
 
-  const schoolFilteredEpisodes = useMemo(() => {
-    if (!selectedSchoolSlug) return episodes;
-    return episodes.filter(
-      (ep) =>
-        ep.schools?.some((s) => s.slug === selectedSchoolSlug) ||
-        ep.podcast?.schools?.some((s) => s.slug === selectedSchoolSlug),
-    );
-  }, [episodes, selectedSchoolSlug]);
+  const filteredEpisodes = useMemo(() => {
+    return episodes.filter((ep) => {
+      if (
+        selectedSchoolSlug &&
+        !ep.schools?.some((s) => s.slug === selectedSchoolSlug) &&
+        !ep.podcast?.schools?.some((s) => s.slug === selectedSchoolSlug)
+      ) {
+        return false;
+      }
+      if (showFavoritesOnly) {
+        const epAudioUrl = normalizeEpisodeKey(
+          (Config.STRAPI_URL_BASE ?? '') + (ep.audio?.url ?? ''),
+        );
+        if (!epAudioUrl || !favoritesByUrl[epAudioUrl]) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [episodes, selectedSchoolSlug, showFavoritesOnly, favoritesByUrl]);
 
   const fuse = useMemo(
-    () => new Fuse(schoolFilteredEpisodes, fuseOptions),
-    [schoolFilteredEpisodes, fuseOptions],
+    () => new Fuse(filteredEpisodes, fuseOptions),
+    [filteredEpisodes, fuseOptions],
   );
   const deferredQuery = useDeferredValue(searchQuery);
   const fusePosts =
     deferredQuery.length > 0
       ? fuse.search(deferredQuery).map((result) => result.item)
-      : schoolFilteredEpisodes;
+      : filteredEpisodes;
 
   const selectedSchoolName = useMemo(
     () => schools.find((s) => s.slug === selectedSchoolSlug)?.short_name ?? null,
     [schools, selectedSchoolSlug],
   );
+
+  const countCaptionText = useMemo(() => {
+    const parts = [`${fusePosts.length} episodi`];
+    if (showFavoritesOnly) parts.push('Preferiti');
+    if (selectedSchoolName) parts.push(selectedSchoolName);
+    return parts.join(' · ');
+  }, [fusePosts.length, showFavoritesOnly, selectedSchoolName]);
 
   const renderItem = useCallback(({ item }: { item: EpisodeQuery }) => {
     const flatEpisode = flattenEpisode(item);
@@ -253,6 +308,8 @@ const ExploreScreen: React.FC = () => {
       slug: flatEpisode.slug,
     };
     const previewText = stripMarkdown(flatEpisode.description);
+    const savedProgress = getProgress(flatEpisode.audioUrl);
+    const favorited = isFavorite(flatEpisode.audioUrl);
     const openEpisode = () => {
       router.push({
         pathname: '/episode',
@@ -294,12 +351,71 @@ const ExploreScreen: React.FC = () => {
               {previewText}
             </Text>
           ) : null}
+          {savedProgress && savedProgress.positionSeconds >= MIN_RESUME_SECONDS ? (
+            <View style={styles.progressWrap}>
+              <Text variant="labelSmall" style={styles.progressCaption}>
+                In ascolto · {formatDuration(savedProgress.positionSeconds)}
+              </Text>
+              {savedProgress.durationSeconds > 0 ? (
+                <View
+                  style={styles.progressTrack}
+                  accessibilityRole="progressbar"
+                  accessibilityValue={{
+                    min: 0,
+                    max: 100,
+                    now: Math.round(
+                      Math.min(
+                        1,
+                        Math.max(
+                          0,
+                          savedProgress.positionSeconds / savedProgress.durationSeconds,
+                        ),
+                      ) * 100,
+                    ),
+                  }}
+                >
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: `${Math.round(
+                          Math.min(
+                            1,
+                            Math.max(
+                              0,
+                              savedProgress.positionSeconds / savedProgress.durationSeconds,
+                            ),
+                          ) * 100,
+                        )}%`,
+                      },
+                    ]}
+                  />
+                </View>
+              ) : null}
+            </View>
+          ) : null}
         </Card.Content>
         <Card.Actions>
+          <IconButton
+            icon={favorited ? 'bookmark' : 'bookmark-outline'}
+            iconColor={favorited ? theme.colors.primary : theme.colors.onSurfaceVariant}
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              toggleFavorite(episodeParams);
+            }}
+            accessibilityLabel={
+              favorited
+                ? `Rimuovi ${flatEpisode.title} dai preferiti`
+                : `Salva ${flatEpisode.title} nei preferiti`
+            }
+          />
           <Button
             icon={'play'}
             mode="elevated"
-            onPress={openEpisode}
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              openEpisode();
+            }}
             buttonColor={theme.colors.primary}
             textColor={theme.colors.onPrimary}
             accessibilityLabel={`Apri episodio ${flatEpisode.title}`}
@@ -309,7 +425,20 @@ const ExploreScreen: React.FC = () => {
         </Card.Actions>
       </Card>
     );
-  }, [router, theme.colors.primary, theme.colors.onPrimary, styles.descriptionPreview]);
+  }, [
+    router,
+    theme.colors.primary,
+    theme.colors.onPrimary,
+    theme.colors.onSurfaceVariant,
+    styles.descriptionPreview,
+    styles.progressWrap,
+    styles.progressCaption,
+    styles.progressTrack,
+    styles.progressFill,
+    getProgress,
+    isFavorite,
+    toggleFavorite,
+  ]);
 
   if (loading) {
     return <LoadingSpinner />;
@@ -320,7 +449,7 @@ const ExploreScreen: React.FC = () => {
   }
 
   return (
-    <GestureHandlerRootView style={styles.container}>
+    <View style={styles.container}>
       <SafeAreaProvider>
         <Searchbar
           style={styles.searchBar}
@@ -339,13 +468,26 @@ const ExploreScreen: React.FC = () => {
             contentContainerStyle={styles.chipsContent}
           >
             <Chip
-              selected={selectedSchoolSlug === null}
-              onPress={() => setSelectedSchoolSlug(null)}
+              selected={selectedSchoolSlug === null && !showFavoritesOnly}
+              onPress={() => {
+                setSelectedSchoolSlug(null);
+                setShowFavoritesOnly(false);
+              }}
               style={styles.chip}
               compact
               accessibilityLabel="Mostra tutte le scuole"
             >
               Tutte
+            </Chip>
+            <Chip
+              selected={showFavoritesOnly}
+              icon={showFavoritesOnly ? 'bookmark' : 'bookmark-outline'}
+              onPress={() => setShowFavoritesOnly((prev) => !prev)}
+              style={styles.chip}
+              compact
+              accessibilityLabel="Filtra solo episodi preferiti"
+            >
+              {favoritesCount > 0 ? `Preferiti (${favoritesCount})` : 'Preferiti'}
             </Chip>
             {schools.map((school) => {
               const selected = selectedSchoolSlug === school.slug;
@@ -369,11 +511,7 @@ const ExploreScreen: React.FC = () => {
           </ScrollView>
         ) : null}
 
-        <Text style={styles.countCaption}>
-          {selectedSchoolName
-            ? `${fusePosts.length} episodi · ${selectedSchoolName}`
-            : `${fusePosts.length} episodi`}
-        </Text>
+        <Text style={styles.countCaption}>{countCaptionText}</Text>
 
         {fusePosts?.length > 0 ? (
           <FlatList
@@ -390,7 +528,16 @@ const ExploreScreen: React.FC = () => {
           />
         ) : (
           <View style={styles.emptyContainer}>
-            <Text variant="titleMedium">Nessun episodio trovato</Text>
+            <Text variant="titleMedium">
+              {showFavoritesOnly && searchQuery.trim().length === 0
+                ? 'Nessun episodio salvato nei preferiti'
+                : 'Nessun episodio trovato'}
+            </Text>
+            {showFavoritesOnly && searchQuery.trim().length === 0 ? (
+              <Text variant="bodySmall" style={styles.emptySubtitle}>
+                Tocca l'icona segnalibro su un episodio per salvarlo qui.
+              </Text>
+            ) : null}
             <Image
               source={require('@/assets/undraw_page_not_found_su7k.png')}
               style={styles.emptyImage}
@@ -410,7 +557,7 @@ const ExploreScreen: React.FC = () => {
           />
         )}
       </SafeAreaProvider>
-    </GestureHandlerRootView>
+    </View>
   );
 };
 

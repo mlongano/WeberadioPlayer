@@ -1,4 +1,4 @@
-import { zip, clamp, getFriendlyDate, getCover, fixEncoding, stripMarkdown } from '../helpers';
+import { zip, clamp, getFriendlyDate, getCover, fixEncoding, stripMarkdown, formatDuration } from '../helpers';
 
 describe('zip', () => {
   it('combines equal-length prop and value arrays into an object', () => {
@@ -112,5 +112,25 @@ describe('stripMarkdown', () => {
   it('strips headings, links, formatting, bullets, and collapses whitespace', () => {
     const md = `# Titolo\n\n**Grassetto** e *corsivo* con [un link](https://webe.radio) e \`codice\`.\n\n- Primo punto\n> Citazione`;
     expect(stripMarkdown(md)).toBe('Titolo Grassetto e corsivo con un link e codice. Primo punto Citazione');
+  });
+});
+
+describe('formatDuration', () => {
+  it('returns 00:00 for 0, negative, or non-finite values', () => {
+    expect(formatDuration(0)).toBe('00:00');
+    expect(formatDuration(-12)).toBe('00:00');
+    expect(formatDuration(Number.NaN)).toBe('00:00');
+    expect(formatDuration(Number.POSITIVE_INFINITY)).toBe('00:00');
+  });
+
+  it('formats seconds and minutes as MM:SS', () => {
+    expect(formatDuration(9.8)).toBe('00:09');
+    expect(formatDuration(65)).toBe('01:05');
+    expect(formatDuration(600)).toBe('10:00');
+  });
+
+  it('formats durations >= 1 hour as H:MM:SS', () => {
+    expect(formatDuration(3600)).toBe('1:00:00');
+    expect(formatDuration(3909)).toBe('1:05:09');
   });
 });
