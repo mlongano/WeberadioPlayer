@@ -92,7 +92,8 @@
           "backgroundColor": "#ffffff"
         }
       ],
-      "./plugins/withIosPodDeploymentTarget.js"
+      "./plugins/withIosPodDeploymentTarget.js",
+      "./plugins/withAndroidAuto.js"
     ],
     "experiments": {
       "typedRoutes": true
