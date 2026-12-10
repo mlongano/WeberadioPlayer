@@ -8,6 +8,7 @@ import Colors from '@/constants/Colors';
 import MiniPlayer from '@/src/components/MiniPlayer';
 import { useColorScheme } from '@/src/components/useColorScheme';
 import { useClientOnlyValue } from '@/src/components/useClientOnlyValue';
+import { useNotificationPreferences } from '@/src/hooks/useNotificationPreferences';
 
 // You can explore the built-in icon families and icons on the web at https://icons.expo.fyi/
 function TabBarIcon(props: {
@@ -30,6 +31,7 @@ function TabBarIcon(props: {
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
+  const { preferences: notificationPrefs } = useNotificationPreferences();
   const renderTabBar = useCallback(
     (props: BottomTabBarProps) => (
       <View>
@@ -60,21 +62,38 @@ export default function TabLayout() {
             <TabBarIcon name="play-circle" color={color} />
           ),
           headerRight: () => (
-            <Link href="/about" asChild>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Informazioni sull'app"
-              >
-                {({ pressed }) => (
-                  <FontAwesome
-                    name="info-circle"
-                    size={25}
-                    color={Colors[colorScheme].tint}
-                    style={{ marginRight: 15, opacity: pressed ? 0.5 : 1 }}
-                  />
-                )}
-              </Pressable>
-            </Link>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Link href="/notifications" asChild>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Impostazioni notifiche"
+                >
+                  {({ pressed }) => (
+                    <FontAwesome
+                      name={notificationPrefs.enabled ? 'bell' : 'bell-o'}
+                      size={22}
+                      color={Colors[colorScheme].tint}
+                      style={{ marginRight: 16, opacity: pressed ? 0.5 : 1 }}
+                    />
+                  )}
+                </Pressable>
+              </Link>
+              <Link href="/about" asChild>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Informazioni sull'app"
+                >
+                  {({ pressed }) => (
+                    <FontAwesome
+                      name="info-circle"
+                      size={25}
+                      color={Colors[colorScheme].tint}
+                      style={{ marginRight: 15, opacity: pressed ? 0.5 : 1 }}
+                    />
+                  )}
+                </Pressable>
+              </Link>
+            </View>
           ),
         }}
       />

@@ -22,9 +22,10 @@
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
   ],
-  "exclude": [
+    "exclude": [
     "node_modules",
     "webe-radio-coverServer-main",
+    "push-service",
     "android",
     "ios",
     "dist"

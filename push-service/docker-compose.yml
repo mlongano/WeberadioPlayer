@@ -1,0 +1,13 @@
+services:
+  weberadio-push:
+    container_name: weberadio-push
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4100:4100"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+      - ./secrets:/secrets:ro
+    mem_limit: 256m

@@ -12,6 +12,7 @@ import { Button, Card, Text, useTheme } from 'react-native-paper';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import Markdown from 'react-native-markdown-display';
 import * as Linking from 'expo-linking';
+import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import {
   fetchHeroConfig,
@@ -102,6 +103,7 @@ const SchoolTile: React.FC<SchoolTileProps> = ({ school, size, selected, onPress
 };
 
 const AboutScreen: React.FC = () => {
+  const router = useRouter();
   const [title, setTitle] = useState<string>('WeBe RADIO');
   const [about, setAbout] = useState<string>('');
   const [heroImageUrl, setHeroImageUrl] = useState<string>('');
@@ -304,6 +306,9 @@ const AboutScreen: React.FC = () => {
           gap: 8,
           marginTop: 16,
         },
+        notificationsButton: {
+          marginTop: 16,
+        },
         actionButton: {
           flex: 1,
         },
@@ -431,6 +436,16 @@ const AboutScreen: React.FC = () => {
           </View>
         ) : null}
       </View>
+
+      <Button
+        mode="outlined"
+        icon="bell-outline"
+        style={styles.notificationsButton}
+        onPress={() => router.push('/notifications')}
+        accessibilityLabel="Gestisci notifiche"
+      >
+        Gestisci notifiche
+      </Button>
 
       <View style={styles.actionsRow}>
         <Button

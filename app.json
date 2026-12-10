@@ -75,6 +75,14 @@
       "expo-web-browser",
       "expo-asset",
       [
+        "expo-notifications",
+        {
+          "color": "#6750a4",
+          "defaultChannel": "weberadio-default",
+          "mode": "production"
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "image": "./app/assets/logo.png",

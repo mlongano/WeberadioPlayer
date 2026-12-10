@@ -64,7 +64,7 @@ export function isEpisodeCompleted(
   return false;
 }
 
-function getDefaultStorage(): KeyValueStorage | null {
+export function getDefaultStorage(): KeyValueStorage | null {
   try {
     // Lazy-load native AsyncStorage so unit tests injecting an in-memory adapter never import native modules.
     const mod =
