@@ -32,6 +32,7 @@
       },
       "package": "radio.webe.app",
       "versionCode": 34,
+      "googleServicesFile": "./secrets/google-services.json",
       "permissions": [
         "android.permission.WAKE_LOCK",
         "android.permission.FOREGROUND_SERVICE",
@@ -44,6 +45,7 @@
       "favicon": "./app/assets/logo.png"
     },
     "plugins": [
+      "./plugins/withGoogleServicesEnv.js",
       "expo-router",
       [
         "expo-audio",
