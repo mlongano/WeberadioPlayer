@@ -2,7 +2,6 @@ import React from 'react';
 import { useLocalSearchParams } from 'expo-router';
 import EpisodeCard from '@/src/components/EpisodeCard';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { useTheme } from 'react-native-paper';
 
 type Episode = {
   title: string;
@@ -11,10 +10,11 @@ type Episode = {
   audioUrl: string;
   schools: string;
   podcastTitle: string;
+  slug?: string;
 };
 
 const EpisodeScreen: React.FC = () => {
-  const { title, description, imageUrl, audioUrl, schools, podcastTitle } =
+  const { title, description, imageUrl, audioUrl, schools, podcastTitle, slug } =
     useLocalSearchParams<Episode>();
 
   return (
@@ -24,6 +24,7 @@ const EpisodeScreen: React.FC = () => {
         description={description}
         audioUrl={audioUrl}
         imageUrl={imageUrl}
+        slug={slug}
         cardTitle={podcastTitle}
         cardSubtitle={schools}
       />

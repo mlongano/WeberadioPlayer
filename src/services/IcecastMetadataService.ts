@@ -28,7 +28,17 @@ interface IcecastStatusResponse {
   };
 }
 
-const DEFAULT_COVER_URL = 'https://webe.radio/images/logo-light.png';
+export const DEFAULT_COVER_URLS = [
+  'https://webe.radio/images/logo-light.png',
+  'https://webe.radio/images/logo-dark.png',
+] as const;
+
+const DEFAULT_COVER_URL = DEFAULT_COVER_URLS[0];
+
+/** Return whether a cover URL is absent or points to one of the default WeBe logo placeholders. */
+export function isDefaultCoverUrl(url?: string | null): boolean {
+  return !url || (DEFAULT_COVER_URLS as readonly string[]).includes(url);
+}
 
 class IcecastMetadataService {
   private lastMetadata: SongMetadata | null = null;

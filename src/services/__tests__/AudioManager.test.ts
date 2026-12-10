@@ -313,4 +313,221 @@ describe('AudioManager', () => {
     expect(manager.getSnapshot().isBuffering).toBe(false);
     expect(service.stopPolling).toHaveBeenCalled();
   });
+
+  it('uses Strapi hero artwork on Lock Screen instead of default placeholder logo and switches with track art', async () => {
+    const { engine } = createMockEngine();
+    const { service, setLastMetadata, emitMetadata } = createMockMetadataService();
+    const heroUrl = 'https://api.webe.radio/uploads/hero-home.webp';
+    const manager = new AudioManager(engine, service, { debounceMs: 0 });
+
+    setLastMetadata({
+      title: 'Diretta',
+      artist: 'WeBe',
+      coverUrl: 'https://webe.radio/images/logo-light.png',
+      listeners: 3,
+    });
+    manager.setRadioFallbackArtwork(heroUrl);
+
+    await manager.playRadio({
+      ...radioSource,
+      artwork: 'https://webe.radio/images/logo-light.png',
+    });
+
+    expect(engine.loadAndPlay).toHaveBeenCalledWith(
+      expect.objectContaining({ artwork: heroUrl }),
+      expect.objectContaining({ artworkUrl: heroUrl }),
+      { showSeekForward: false, showSeekBackward: false },
+      0.5
+    );
+
+    // Real track cover replaces hero fallback on Lock Screen
+    emitMetadata({
+      title: 'Song A',
+      artist: 'Artist A',
+      coverUrl: 'https://example.com/song-a.jpg',
+    });
+    expect(engine.updateNowPlaying).toHaveBeenLastCalledWith(
+      expect.objectContaining({ artworkUrl: 'https://example.com/song-a.jpg' })
+    );
+
+    // Falling back to default placeholder restores hero fallback artwork
+    emitMetadata({
+      title: 'Station ID',
+      artist: 'WeBe Radio',
+      coverUrl: 'https://webe.radio/images/logo-dark.png',
+    });
+    expect(engine.updateNowPlaying).toHaveBeenLastCalledWith(
+      expect.objectContaining({ artworkUrl: heroUrl })
+    );
+  });
+
+  it('updates active radio Lock Screen artwork immediately when hero artwork arrives later', async () => {
+    const { engine } = createMockEngine();
+    const { service, setLastMetadata } = createMockMetadataService();
+    const heroUrl = 'https://api.webe.radio/uploads/hero-home.webp';
+    const manager = new AudioManager(engine, service, { debounceMs: 0 });
+
+    setLastMetadata({
+      title: '',
+      artist: '',
+      coverUrl: 'https://webe.radio/images/logo-light.png',
+    });
+
+    await manager.playRadio(radioSource);
+    manager.setRadioFallbackArtwork(heroUrl);
+
+    expect(manager.getSnapshot().currentSource?.artwork).toBe(heroUrl);
+    expect(engine.updateNowPlaying).toHaveBeenCalledWith(
+      expect.objectContaining({ artworkUrl: heroUrl })
+    );
+  });
+
+  it('auto-reconnects live radio on stream drop with backoff (2s, 4s, 8s), resets on recovery, and stops after max retries', async () => {
+    const { engine, emitStatus } = createMockEngine();
+    const { service } = createMockMetadataService();
+    const manager = new AudioManager(engine, service, {
+      debounceMs: 0,
+      reconnectBaseDelayMs: 2000,
+      maxReconnectAttempts: 3,
+    });
+
+    await manager.playRadio(radioSource);
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 0,
+      duration: 0,
+      didJustFinish: false,
+    });
+
+    // Drop #1 -> schedules reconnect in 2000ms
+    emitStatus({
+      isPlaying: false,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 0,
+      duration: 0,
+      didJustFinish: true,
+    });
+    expect(manager.getSnapshot().isPlaying).toBe(true);
+    expect(manager.getSnapshot().isBuffering).toBe(true);
+    expect(engine.loadAndPlay).toHaveBeenCalledTimes(1);
+
+    // All 3 reconnect attempts reject: 2s, 4s, 8s -> then stops cleanly
+    engine.loadAndPlay.mockRejectedValue(new Error('Network down'));
+
+    await jest.advanceTimersByTimeAsync(1999);
+    expect(engine.loadAndPlay).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(engine.loadAndPlay).toHaveBeenCalledTimes(2);
+
+    await jest.advanceTimersByTimeAsync(3999);
+    expect(engine.loadAndPlay).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(engine.loadAndPlay).toHaveBeenCalledTimes(3);
+
+    await jest.advanceTimersByTimeAsync(7999);
+    expect(engine.loadAndPlay).toHaveBeenCalledTimes(3);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(engine.loadAndPlay).toHaveBeenCalledTimes(4);
+
+    // Exhausted retries -> radio stops cleanly
+    expect(manager.getSnapshot().isPlaying).toBe(false);
+    expect(manager.getSnapshot().isBuffering).toBe(false);
+    expect(engine.stop).toHaveBeenCalledWith(true);
+  });
+
+  it('resets reconnect attempts on recovery and cancels pending reconnect on stop()', async () => {
+    const { engine, emitStatus } = createMockEngine();
+    const { service } = createMockMetadataService();
+    const manager = new AudioManager(engine, service, {
+      debounceMs: 0,
+      reconnectBaseDelayMs: 2000,
+      maxReconnectAttempts: 3,
+      stallTimeoutMs: 12000,
+    });
+
+    await manager.playRadio(radioSource);
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 0,
+      duration: 0,
+      didJustFinish: false,
+    });
+
+    // Stall for 12s triggers reconnect
+    emitStatus({
+      isPlaying: false,
+      isBuffering: true,
+      isLoaded: true,
+      currentTime: 0,
+      duration: 0,
+      didJustFinish: false,
+    });
+    await jest.advanceTimersByTimeAsync(12000);
+    // Attempt #1 fires at 2000ms and succeeds
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(engine.loadAndPlay).toHaveBeenCalledTimes(2);
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 0,
+      duration: 0,
+      didJustFinish: false,
+    });
+
+    // Drop after recovery -> back off resets to 2000ms again
+    emitStatus({
+      isPlaying: false,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 0,
+      duration: 0,
+      didJustFinish: true,
+    });
+    // Cancel pending reconnect via stop() before 2000ms fires
+    await manager.stop();
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(engine.loadAndPlay).toHaveBeenCalledTimes(2);
+    expect(manager.getSnapshot().isPlaying).toBe(false);
+  });
+
+  it('does not auto-reconnect when paused intentionally from Lock Screen', async () => {
+    const { engine, emitStatus } = createMockEngine();
+    const { service } = createMockMetadataService();
+    const manager = new AudioManager(engine, service, {
+      debounceMs: 0,
+      reconnectBaseDelayMs: 2000,
+      maxReconnectAttempts: 3,
+      stallTimeoutMs: 12000,
+    });
+
+    await manager.playRadio(radioSource);
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 0,
+      duration: 0,
+      didJustFinish: false,
+    });
+
+    // External Lock Screen pause (not buffering, not didJustFinish)
+    emitStatus({
+      isPlaying: false,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 0,
+      duration: 0,
+      didJustFinish: false,
+    });
+
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(engine.loadAndPlay).toHaveBeenCalledTimes(1);
+    expect(manager.getSnapshot().isPlaying).toBe(false);
+  });
 });

@@ -13,8 +13,8 @@ import Header from '@/src/components/Header';
 import useSongMetadata from '@/src/hooks/useSongMetadata';
 import { useRadioPlayer } from '@/src/hooks/useRadioPlayer';
 import { getRadioStreamUrl } from '@/src/utils/config';
-import { AudioSource } from '@/src/services/AudioManager';
-import { icecastMetadataService } from '@/src/services/IcecastMetadataService';
+import { audioManager, AudioSource } from '@/src/services/AudioManager';
+import { icecastMetadataService, isDefaultCoverUrl } from '@/src/services/IcecastMetadataService';
 import { fetchHeroConfig, schoolsFetchAllBasic } from '@/src/api/fetch';
 import { HeroConfig, SchoolQuery } from '@/src/api/types';
 
@@ -27,6 +27,7 @@ export default function App(): React.JSX.Element {
 
   const {
     isPlaying,
+    isBuffering,
     currentSource,
     volume,
     togglePlay,
@@ -45,6 +46,7 @@ export default function App(): React.JSX.Element {
       if (!mounted) return;
       if (heroRes.status === 'fulfilled') {
         setHeroConfig(heroRes.value);
+        audioManager.setRadioFallbackArtwork(heroRes.value.images.home_page);
       }
       if (schoolsRes.status === 'fulfilled' && Array.isArray(schoolsRes.value)) {
         setSchools(schoolsRes.value);
@@ -55,10 +57,7 @@ export default function App(): React.JSX.Element {
     };
   }, []);
 
-  const isUsingDefaultCover =
-    !songMetadata.coverUrl ||
-    songMetadata.coverUrl === 'https://webe.radio/images/logo-light.png' ||
-    songMetadata.coverUrl === 'https://webe.radio/images/logo-dark.png';
+  const isUsingDefaultCover = isDefaultCoverUrl(songMetadata.coverUrl);
   const radioArtwork = isUsingDefaultCover
     ? (heroConfig?.images.home_page || cover)
     : cover;
@@ -223,13 +222,12 @@ export default function App(): React.JSX.Element {
         </TouchableOpacity>
       ) : null}
       <Header
-        ascoltatori={songMetadata?.listeners || 0}
         color={theme.colors.primary}
         titleSize={20}
-        subtitleSize={10}
       />
       <Controls
         isPlaying={isPlaying}
+        isBuffering={isBuffering}
         onPressPlay={() => {
           if (!currentSource) {
             playRadio(webeRadioStream);

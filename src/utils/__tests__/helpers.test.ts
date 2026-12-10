@@ -1,4 +1,4 @@
-import { zip, clamp, getFriendlyDate, getCover, fixEncoding } from '../helpers';
+import { zip, clamp, getFriendlyDate, getCover, fixEncoding, stripMarkdown } from '../helpers';
 
 describe('zip', () => {
   it('combines equal-length prop and value arrays into an object', () => {
@@ -99,5 +99,18 @@ describe('fixEncoding', () => {
 
   it('returns Italian characters unchanged when valid UTF-8', () => {
     expect(fixEncoding('caffè')).toBe('caffè');
+  });
+});
+
+describe('stripMarkdown', () => {
+  it('returns empty string for null, undefined, or empty input', () => {
+    expect(stripMarkdown('')).toBe('');
+    expect(stripMarkdown(null)).toBe('');
+    expect(stripMarkdown(undefined)).toBe('');
+  });
+
+  it('strips headings, links, formatting, bullets, and collapses whitespace', () => {
+    const md = `# Titolo\n\n**Grassetto** e *corsivo* con [un link](https://webe.radio) e \`codice\`.\n\n- Primo punto\n> Citazione`;
+    expect(stripMarkdown(md)).toBe('Titolo Grassetto e corsivo con un link e codice. Primo punto Citazione');
   });
 });

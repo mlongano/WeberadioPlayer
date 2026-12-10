@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
+import { BottomTabBar, BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { Link, Tabs } from 'expo-router';
-import { Pressable } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import Colors from '@/constants/Colors';
+import MiniPlayer from '@/src/components/MiniPlayer';
 import { useColorScheme } from '@/src/components/useColorScheme';
 import { useClientOnlyValue } from '@/src/components/useClientOnlyValue';
 
@@ -17,9 +19,19 @@ function TabBarIcon(props: {
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
+  const renderTabBar = useCallback(
+    (props: BottomTabBarProps) => (
+      <View>
+        <MiniPlayer currentRouteName={props.state.routes[props.state.index]?.name} />
+        <BottomTabBar {...props} />
+      </View>
+    ),
+    [],
+  );
 
   return (
     <Tabs
+      tabBar={renderTabBar}
       screenOptions={{
         tabBarActiveTintColor: Colors[colorScheme].tint,
         // Disable the static render of the header on web

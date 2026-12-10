@@ -60,6 +60,7 @@ const RandomEpisode: React.FC<{ episodes: EpisodeQuery[] }> = ({
         description={selectedEpisode.description}
         audioUrl={selectedEpisode.audioUrl}
         imageUrl={selectedEpisode.coverImageUrl}
+        slug={selectedEpisode.slug}
         cardTitle={selectedEpisode.podcast.title}
         cardSubtitle={selectedEpisode.schools.reduce(
           (acc: string, school: { short_name: string }) => `${acc} ${school.short_name}`,

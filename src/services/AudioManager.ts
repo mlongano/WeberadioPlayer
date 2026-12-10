@@ -5,7 +5,11 @@ import {
   AudioLockScreenMetadata,
   AudioSource,
 } from './audio/AudioEngine';
-import { icecastMetadataService, SongMetadata } from './IcecastMetadataService';
+import {
+  icecastMetadataService,
+  isDefaultCoverUrl,
+  SongMetadata,
+} from './IcecastMetadataService';
 
 export type {
   AudioEngine,
@@ -34,13 +38,29 @@ export interface MetadataServiceAdapter {
 
 export interface AudioManagerOptions {
   debounceMs?: number;
+  reconnectBaseDelayMs?: number;
+  maxReconnectAttempts?: number;
+  stallTimeoutMs?: number;
 }
 
 const DEFAULT_DEBOUNCE_MS = 300;
 const PENDING_PLAY_TIMEOUT_MS = 4000;
+const DEFAULT_RECONNECT_BASE_DELAY_MS = 2000;
+const DEFAULT_MAX_RECONNECT_ATTEMPTS = 3;
+const DEFAULT_STALL_TIMEOUT_MS = 12000;
 
 function isRadioSource(source: AudioSource | null): boolean {
   return Boolean(source && (source.type === 'radio' || source.isLiveStream));
+}
+
+function resolveRadioArtwork(
+  metaCoverUrl?: string,
+  fallbackArtwork?: string
+): string | undefined {
+  if (metaCoverUrl && !isDefaultCoverUrl(metaCoverUrl)) {
+    return metaCoverUrl;
+  }
+  return fallbackArtwork || metaCoverUrl;
 }
 
 function buildPodcastMetadata(source: AudioSource): AudioLockScreenMetadata {
@@ -67,10 +87,17 @@ export class AudioManager {
   private statusUnsubscribe: (() => void) | null = null;
   private metadataService: MetadataServiceAdapter;
   private debounceMs: number;
+  private reconnectBaseDelayMs: number;
+  private maxReconnectAttempts: number;
+  private stallTimeoutMs: number;
   private lastActionTime = -Infinity;
   private loadedSourceId: string | null = null;
   private pendingPlay = false;
   private pendingPlayTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempts = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private stallTimer: ReturnType<typeof setTimeout> | null = null;
+  private radioFallbackArtwork: string | undefined = undefined;
 
   constructor(
     engine?: AudioEngine,
@@ -79,6 +106,11 @@ export class AudioManager {
   ) {
     this.metadataService = metadataService;
     this.debounceMs = options?.debounceMs ?? DEFAULT_DEBOUNCE_MS;
+    this.reconnectBaseDelayMs =
+      options?.reconnectBaseDelayMs ?? DEFAULT_RECONNECT_BASE_DELAY_MS;
+    this.maxReconnectAttempts =
+      options?.maxReconnectAttempts ?? DEFAULT_MAX_RECONNECT_ATTEMPTS;
+    this.stallTimeoutMs = options?.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
 
     if (engine) {
       this.attachEngine(engine);
@@ -146,29 +178,181 @@ export class AudioManager {
     }
   }
 
+  private clearStallTimer(): void {
+    if (this.stallTimer !== null) {
+      clearTimeout(this.stallTimer);
+      this.stallTimer = null;
+    }
+  }
+
+  private clearReconnectTimers(): void {
+    this.clearStallTimer();
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private getEffectiveRadioFallback(sourceArtwork?: string): string | undefined {
+    if (sourceArtwork && !isDefaultCoverUrl(sourceArtwork)) {
+      return sourceArtwork;
+    }
+    if (this.radioFallbackArtwork && !isDefaultCoverUrl(this.radioFallbackArtwork)) {
+      return this.radioFallbackArtwork;
+    }
+    return sourceArtwork ?? this.radioFallbackArtwork;
+  }
+
+  private buildRadioLockScreenMeta(
+    source: AudioSource,
+    meta: SongMetadata | null
+  ): AudioLockScreenMetadata {
+    const fallback = this.getEffectiveRadioFallback(source.artwork);
+    return {
+      title: meta?.title || source.title || 'WeBe Radio',
+      artist: meta?.artist || source.artist || 'WeBe Radio',
+      albumTitle: meta?.album || 'WeBe Radio',
+      artworkUrl: resolveRadioArtwork(meta?.coverUrl, fallback),
+    };
+  }
+
+  private startStallWatchdog(): void {
+    if (this.stallTimer !== null || this.reconnectTimer !== null || this.stallTimeoutMs <= 0) {
+      return;
+    }
+    this.stallTimer = setTimeout(() => {
+      this.stallTimer = null;
+      if (this.state.isPlaying && isRadioSource(this.state.currentSource)) {
+        this.scheduleRadioReconnect();
+      }
+    }, this.stallTimeoutMs);
+  }
+
+  private scheduleRadioReconnect(): void {
+    if (
+      this.reconnectTimer !== null ||
+      !this.state.isPlaying ||
+      !isRadioSource(this.state.currentSource)
+    ) {
+      return;
+    }
+
+    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+      this.clearReconnectTimers();
+      this.clearPendingPlay();
+      this.reconnectAttempts = 0;
+      this.loadedSourceId = null;
+      this.metadataService.stopPolling();
+      this.state = {
+        ...this.state,
+        isPlaying: false,
+        isBuffering: false,
+        currentTime: 0,
+        duration: 0,
+      };
+      this.emitChange();
+      void this.getEngine().stop(true);
+      return;
+    }
+
+    const delay = this.reconnectBaseDelayMs * Math.pow(2, this.reconnectAttempts);
+    this.reconnectAttempts += 1;
+
+    if (!this.state.isBuffering) {
+      this.state = { ...this.state, isBuffering: true };
+      this.emitChange();
+    }
+
+    this.reconnectTimer = setTimeout(() => {
+      void this.attemptRadioReconnect();
+    }, delay);
+  }
+
+  private async attemptRadioReconnect(): Promise<void> {
+    this.reconnectTimer = null;
+    const source = this.state.currentSource;
+    if (!this.state.isPlaying || !source || !isRadioSource(source)) {
+      return;
+    }
+
+    const lockScreenMeta = this.buildRadioLockScreenMeta(
+      source,
+      this.metadataService.getLastMetadata()
+    );
+    this.startPendingPlay();
+
+    try {
+      await this.getEngine().loadAndPlay(
+        source,
+        lockScreenMeta,
+        { showSeekForward: false, showSeekBackward: false },
+        this.state.volume
+      );
+      this.loadedSourceId = source.id;
+      this.metadataService.startPolling();
+    } catch (error) {
+      if (__DEV__) console.log('Error reconnecting radio:', error);
+      this.clearPendingPlay();
+      this.scheduleRadioReconnect();
+    }
+  }
+
   // --- Initialization & Playback Control ---
 
   async initialize(): Promise<void> {
     await this.getEngine().initialize();
   }
 
+  /**
+   * Register the Strapi hero artwork as fallback for radio Lock Screen controls
+   * whenever Icecast metadata has no track-specific cover art.
+   */
+  setRadioFallbackArtwork(artworkUrl?: string): void {
+    this.radioFallbackArtwork = artworkUrl;
+
+    if (!isRadioSource(this.state.currentSource) || !artworkUrl) {
+      return;
+    }
+
+    if (isDefaultCoverUrl(this.state.currentSource?.artwork) && this.state.currentSource) {
+      this.state = {
+        ...this.state,
+        currentSource: {
+          ...this.state.currentSource,
+          artwork: artworkUrl,
+        },
+      };
+      this.emitChange();
+    }
+
+    if (this.state.isPlaying && this.state.currentSource) {
+      const lastMeta = this.metadataService.getLastMetadata();
+      if (!lastMeta || isDefaultCoverUrl(lastMeta.coverUrl)) {
+        this.getEngine().updateNowPlaying(
+          this.buildRadioLockScreenMeta(this.state.currentSource, lastMeta)
+        );
+      }
+    }
+  }
+
   async playRadio(source: AudioSource): Promise<void> {
     if (this.isDebounced()) return;
     if (this.state.currentSource?.id === source.id && this.state.isPlaying) return;
 
+    this.clearReconnectTimers();
+    this.reconnectAttempts = 0;
+
     const radioSource: AudioSource = {
       ...source,
+      artwork: this.getEffectiveRadioFallback(source.artwork),
       type: 'radio',
       isLiveStream: true,
     };
 
-    const lastMeta = this.metadataService.getLastMetadata();
-    const lockScreenMeta: AudioLockScreenMetadata = {
-      title: lastMeta?.title || radioSource.title || 'WeBe Radio',
-      artist: lastMeta?.artist || radioSource.artist || 'WeBe Radio',
-      albumTitle: lastMeta?.album || 'WeBe Radio',
-      artworkUrl: lastMeta?.coverUrl || radioSource.artwork,
-    };
+    const lockScreenMeta = this.buildRadioLockScreenMeta(
+      radioSource,
+      this.metadataService.getLastMetadata()
+    );
 
     this.state = {
       ...this.state,
@@ -207,6 +391,9 @@ export class AudioManager {
   async playPodcast(source: AudioSource): Promise<void> {
     if (this.isDebounced()) return;
     if (this.state.currentSource?.id === source.id && this.state.isPlaying) return;
+
+    this.clearReconnectTimers();
+    this.reconnectAttempts = 0;
 
     const isResume =
       this.loadedSourceId === source.id && this.state.currentSource?.url === source.url;
@@ -261,6 +448,8 @@ export class AudioManager {
     if (!this.state.isPlaying) return;
 
     this.clearPendingPlay();
+    this.clearReconnectTimers();
+    this.reconnectAttempts = 0;
     const isRadio = isRadioSource(this.state.currentSource);
 
     if (isRadio) {
@@ -352,8 +541,18 @@ export class AudioManager {
   private handleEngineStatus = (status: AudioEngineStatus): void => {
     if (!this.state.currentSource) return;
 
+    const isRadio = isRadioSource(this.state.currentSource);
+
     if (status.didJustFinish) {
+      if (isRadio && this.state.isPlaying) {
+        this.clearPendingPlay();
+        this.clearStallTimer();
+        this.scheduleRadioReconnect();
+        return;
+      }
+
       this.clearPendingPlay();
+      this.clearReconnectTimers();
       this.loadedSourceId = null;
       this.metadataService.stopPolling();
       this.state = {
@@ -369,10 +568,28 @@ export class AudioManager {
 
     if (status.isPlaying) {
       this.clearPendingPlay();
+      if (!status.isBuffering) {
+        this.reconnectAttempts = 0;
+        this.clearReconnectTimers();
+      }
     }
 
-    const nextIsPlaying = this.pendingPlay ? true : status.isPlaying;
-    const isRadio = isRadioSource(this.state.currentSource);
+    const isRadioRecovering =
+      isRadio && this.state.isPlaying && (status.isBuffering || this.reconnectTimer !== null);
+    const nextIsPlaying = this.pendingPlay || isRadioRecovering ? true : status.isPlaying;
+
+    if (isRadio && nextIsPlaying) {
+      if (status.isBuffering && !status.isPlaying) {
+        this.startStallWatchdog();
+      } else {
+        this.clearStallTimer();
+      }
+    }
+
+    if (isRadio && !nextIsPlaying) {
+      this.clearReconnectTimers();
+      this.reconnectAttempts = 0;
+    }
 
     if (this.state.currentSource.type === 'radio' && nextIsPlaying !== this.state.isPlaying) {
       if (nextIsPlaying) {
@@ -424,12 +641,9 @@ export class AudioManager {
 
   private handleLiveMetadata = (metadata: SongMetadata): void => {
     if (this.state.currentSource?.type === 'radio' && this.state.isPlaying) {
-      this.getEngine().updateNowPlaying({
-        title: metadata.title || 'WeBe Radio',
-        artist: metadata.artist || 'WeBe Radio',
-        albumTitle: metadata.album || 'WeBe Radio',
-        artworkUrl: metadata.coverUrl,
-      });
+      this.getEngine().updateNowPlaying(
+        this.buildRadioLockScreenMeta(this.state.currentSource, metadata)
+      );
     }
   };
 }

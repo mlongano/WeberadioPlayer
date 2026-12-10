@@ -1,17 +1,19 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { StyleSheet, ScrollView, RefreshControl, View, Image } from 'react-native';
 import { Button, Card, Text, useTheme } from 'react-native-paper';
+import { useRouter } from 'expo-router';
 import { Config } from '../../src/utils/config';
 import { fetchHeroConfig, queryEpisodes, schoolsFetchAllBasic, strapiFetch } from '../../src/api/fetch';
 import { SchoolLastEpisode, SchoolQuery } from '../../src/api/types';
 import LoadingSpinner from '@/src/components/LoadingSpinner';
 import ErrorMessage from '@/src/components/ErrorMessage';
 import SeekBar from '@/src/components/SeekBar';
-import Markdown from 'react-native-markdown-display';
 import type { AudioSource } from '../../src/services/AudioManager';
 import { useRadioPlayer } from '../../src/hooks/useRadioPlayer';
+import { stripMarkdown } from '../../src/utils/helpers';
 
 const PodcastsScreen: React.FC = () => {
+  const router = useRouter();
   const [lastSchoolsEpisode, setLastSchoolsEpisode] = useState<SchoolLastEpisode[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -20,32 +22,31 @@ const PodcastsScreen: React.FC = () => {
   const {
     currentSource,
     isPlaying: isPlayerPlaying,
+    isBuffering,
     currentTime,
     duration,
     playPodcast,
     stop,
     seekTo,
   } = useRadioPlayer();
+
   const handlePlay = useCallback(async (index: number) => {
     const episode = lastSchoolsEpisode[index]?.episode;
     const school = lastSchoolsEpisode[index]?.school;
     if (!episode || !school) return;
 
     const audioUrl = (Config.STRAPI_URL_BASE ?? '') + (episode.audio?.url ?? '');
-
-    const isCurrentEpisode = currentSource?.id === `podcast-${index}`;
+    const isCurrentEpisode = currentSource?.url === audioUrl;
 
     if (isCurrentEpisode) {
       if (isPlayerPlaying) {
         await stop();
-      } else {
-        if (currentSource) {
-          await playPodcast(currentSource);
-        }
+      } else if (currentSource) {
+        await playPodcast(currentSource);
       }
     } else {
       const podcastSource: AudioSource = {
-        id: `podcast-${index}`,
+        id: `episode-${episode.slug || episode.title}`,
         url: audioUrl,
         title: episode.title,
         artist: school.short_name,
@@ -157,63 +158,24 @@ const PodcastsScreen: React.FC = () => {
   }, []);
 
   const theme = useTheme();
-  const markdownStyle = useMemo(() => ({
-    body: {
-      backgroundColor: theme.colors.background,
-      color: theme.colors.onBackground,
-      fontSize: 14,
-    },
-  }), [theme.colors.background, theme.colors.onBackground]);
   const styles = useMemo(() => StyleSheet.create({
     container: {
       flex: 1,
       padding: 20,
       backgroundColor: theme.colors.background,
     },
-    item: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginBottom: 20,
-      paddingVertical: 10,
-      paddingHorizontal: 20,
-      borderWidth: 1,
-      borderColor: theme.colors.primary,
-      borderRadius: 10,
-    },
-    coverImage: {
-      width: 80,
-      height: 80,
-      marginRight: 20,
-      borderRadius: 10,
-    },
-    itemContent: {
-      flex: 1,
-    },
-    itemTitle: {
-      color: theme.colors.onBackground,
-      fontSize: 18,
-      fontWeight: 'bold',
-      marginBottom: 10,
-    },
-    itemDescription: {
-      fontSize: 14,
-      color: theme.colors.onBackground,
-      marginBottom: 10,
-    },
-    itemButton: {
-      width: 80,
-    },
-    audioPlayerButton: {
-      marginLeft: 10,
-      width: 80,
-    },
-    audioPlayer: {
-      width: 0,
-      height: 0,
-      marginBottom: 0,
+    contentContainer: {
+      paddingBottom: 24,
     },
     card: {
       marginBottom: 20,
+    },
+    cardTitle: {
+      marginTop: 12,
+    },
+    descriptionPreview: {
+      marginTop: 6,
+      color: theme.colors.onSurfaceVariant,
     },
     heroBanner: {
       flexDirection: 'row',
@@ -258,6 +220,7 @@ const PodcastsScreen: React.FC = () => {
   return (
     <ScrollView
       style={styles.container}
+      contentContainerStyle={styles.contentContainer}
       refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
       }
@@ -285,17 +248,49 @@ const PodcastsScreen: React.FC = () => {
           (Config.STRAPI_URL_BASE ?? '') + (episode.cover?.url ?? '');
         const audioUrl =
           (Config.STRAPI_URL_BASE ?? '') + (episode.audio?.url ?? '');
-        const isPlaying = isPlayerPlaying && currentSource?.id === `podcast-${index}`;
+        const isCurrentEpisode = currentSource?.url === audioUrl;
+        const isPlaying = isPlayerPlaying && isCurrentEpisode;
+        const previewText = stripMarkdown(episode.description);
+        const openDetails = () => {
+          router.push({
+            pathname: '/episode',
+            params: {
+              title: episode.title,
+              description: episode.description ?? '',
+              audioUrl,
+              imageUrl: coverImageUrl,
+              schools: school.short_name,
+              podcastTitle: episode.podcast?.title || school.short_name,
+              slug: episode.slug,
+            },
+          });
+        };
+
         return (
-          <Card key={school.slug} style={styles.card} accessible={true} accessibilityLabel={`Podcast: ${episode.title} di ${school.short_name}`}>
+          <Card
+            key={school.slug}
+            style={styles.card}
+            onPress={openDetails}
+            accessible={true}
+            accessibilityLabel={`Podcast: ${episode.title} di ${school.short_name}`}
+          >
             <Card.Cover source={{ uri: coverImageUrl }} />
             <Card.Content>
-              <Text variant="headlineSmall">{school.short_name}</Text>
+              <Text variant="headlineSmall" style={styles.cardTitle}>
+                {school.short_name}
+              </Text>
               <Text variant="titleMedium">{episode.title}</Text>
-              <Markdown style={markdownStyle}>
-                {episode.description ?? ''}
-              </Markdown>
-              {currentSource?.id === `podcast-${index}` && (
+              {previewText ? (
+                <Text
+                  variant="bodyMedium"
+                  numberOfLines={3}
+                  ellipsizeMode="tail"
+                  style={styles.descriptionPreview}
+                >
+                  {previewText}
+                </Text>
+              ) : null}
+              {isCurrentEpisode && (
                 <SeekBar
                   onSeek={(time: number) => {
                     void seekTo(time);
@@ -309,8 +304,17 @@ const PodcastsScreen: React.FC = () => {
             </Card.Content>
             <Card.Actions>
               <Button
+                mode="outlined"
+                icon="open-in-new"
+                onPress={openDetails}
+                accessibilityLabel={`Dettagli di ${episode.title}`}
+              >
+                Dettagli
+              </Button>
+              <Button
                 icon={isPlaying ? 'stop' : 'play'}
                 mode="elevated"
+                loading={isCurrentEpisode && isBuffering && isPlayerPlaying}
                 onPress={() => handlePlay(index)}
                 buttonColor={theme.colors.primary}
                 textColor={theme.colors.onPrimary}
