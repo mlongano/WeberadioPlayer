@@ -241,6 +241,8 @@ const HERO_SECTION_KEYS = ['home_page', 'podcasts', 'blog', 'chi_siamo', 'cerca'
 
 let heroConfigPromise: Promise<HeroConfig> | null = null;
 
+export const DEFAULT_EPISODE_COVER_URL = 'https://webe.radio/images/logo-light.png';
+
 /** Resolve a Strapi relative media path into a full URL. */
 export const resolveStrapiMediaUrl = (url?: string | null): string | undefined => {
   if (!url) return undefined;
@@ -250,6 +252,14 @@ export const resolveStrapiMediaUrl = (url?: string | null): string | undefined =
   const base = Config.STRAPI_URL_BASE ?? 'https://api.webe.radio';
   return `${base}${url.startsWith('/') ? '' : '/'}${url}`;
 };
+
+/** Resolve the display cover URL for an episode, falling back to its podcast cover and logo. */
+export const resolveEpisodeCoverUrl = (
+  episode?: Pick<EpisodeQuery, 'cover' | 'podcast'> | null,
+): string =>
+  resolveStrapiMediaUrl(episode?.cover?.url) ??
+  resolveStrapiMediaUrl(episode?.podcast?.cover?.url) ??
+  DEFAULT_EPISODE_COVER_URL;
 
 /** Clear cached hero configuration (mainly for testing or forced reloads). */
 export const clearHeroConfigCache = () => {
@@ -440,8 +450,7 @@ export const flattenEpisode = (episode: EpisodeQuery): Episode => {
     spreaker_limited: attrs.spreaker_limited,
     tags: attrs.tags?.map((tag: TagQuery) => tag.name),
 
-    coverImageUrl:
-      (Config.STRAPI_URL_BASE ?? '') + (attrs.cover?.url ?? ''),
+    coverImageUrl: resolveEpisodeCoverUrl(attrs),
     audioUrl: (Config.STRAPI_URL_BASE ?? '') + (attrs.audio?.url ?? ''),
     schools: attrs.schools?.map((school: SchoolQuery) => {
       const { id, ...schoolAttrs } = school;
@@ -460,7 +469,7 @@ export const flattenEpisode = (episode: EpisodeQuery): Episode => {
       date: attrs.podcast?.date ?? '',
       description: attrs.podcast?.description ?? '',
       coverImageUrl:
-        (Config.STRAPI_URL_BASE ?? '') + (attrs.podcast?.cover?.url ?? ''),
+        resolveStrapiMediaUrl(attrs.podcast?.cover?.url) ?? DEFAULT_EPISODE_COVER_URL,
       schools: attrs.podcast?.schools?.map(
         (school: SchoolQuery) => {
           const { id, ...schoolAttrs } = school;

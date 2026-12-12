@@ -158,6 +158,9 @@ const ExploreScreen: React.FC = () => {
     chip: {
       alignSelf: 'center',
     },
+    cardCover: {
+      backgroundColor: theme.colors.surfaceVariant,
+    },
     countCaption: {
       paddingHorizontal: 14,
       paddingVertical: 4,
@@ -267,7 +270,7 @@ const ExploreScreen: React.FC = () => {
         accessible={true}
         accessibilityLabel={`Episodio: ${flatEpisode.title} di ${flatEpisode.podcast.title}`}
       >
-        <Card.Cover source={{ uri: flatEpisode.coverImageUrl }} />
+        <Card.Cover source={{ uri: flatEpisode.coverImageUrl }} style={styles.cardCover} />
         <Card.Content>
           <Text style={{ marginTop: 15 }} variant="titleMedium">
             {flatEpisode.podcast.title}
@@ -309,7 +312,7 @@ const ExploreScreen: React.FC = () => {
         </Card.Actions>
       </Card>
     );
-  }, [router, theme.colors.primary, theme.colors.onPrimary, styles.descriptionPreview]);
+  }, [router, theme.colors.primary, theme.colors.onPrimary, styles.cardCover, styles.descriptionPreview]);
 
   if (loading) {
     return <LoadingSpinner />;

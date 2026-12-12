@@ -3,7 +3,7 @@ import { StyleSheet, ScrollView, RefreshControl, View, Image } from 'react-nativ
 import { Button, Card, Text, useTheme } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import { Config } from '../../src/utils/config';
-import { fetchHeroConfig, queryEpisodes, schoolsFetchAllBasic, strapiFetch } from '../../src/api/fetch';
+import { fetchHeroConfig, queryEpisodes, resolveEpisodeCoverUrl, schoolsFetchAllBasic, strapiFetch } from '../../src/api/fetch';
 import { SchoolLastEpisode, SchoolQuery } from '../../src/api/types';
 import LoadingSpinner from '@/src/components/LoadingSpinner';
 import ErrorMessage from '@/src/components/ErrorMessage';
@@ -50,7 +50,7 @@ const PodcastsScreen: React.FC = () => {
         url: audioUrl,
         title: episode.title,
         artist: school.short_name,
-        artwork: (Config.STRAPI_URL_BASE ?? '') + (episode.cover?.url ?? ''),
+        artwork: resolveEpisodeCoverUrl(episode),
         type: 'podcast',
         isLiveStream: false,
       };
@@ -170,6 +170,9 @@ const PodcastsScreen: React.FC = () => {
     card: {
       marginBottom: 20,
     },
+    cardCover: {
+      backgroundColor: theme.colors.surfaceVariant,
+    },
     cardTitle: {
       marginTop: 12,
     },
@@ -244,8 +247,7 @@ const PodcastsScreen: React.FC = () => {
         const episode = item?.episode;
         const school = item?.school;
         if (!episode || !school) return null;
-        const coverImageUrl =
-          (Config.STRAPI_URL_BASE ?? '') + (episode.cover?.url ?? '');
+        const coverImageUrl = resolveEpisodeCoverUrl(episode);
         const audioUrl =
           (Config.STRAPI_URL_BASE ?? '') + (episode.audio?.url ?? '');
         const isCurrentEpisode = currentSource?.url === audioUrl;
@@ -274,7 +276,7 @@ const PodcastsScreen: React.FC = () => {
             accessible={true}
             accessibilityLabel={`Podcast: ${episode.title} di ${school.short_name}`}
           >
-            <Card.Cover source={{ uri: coverImageUrl }} />
+            <Card.Cover source={{ uri: coverImageUrl }} style={styles.cardCover} />
             <Card.Content>
               <Text variant="headlineSmall" style={styles.cardTitle}>
                 {school.short_name}
