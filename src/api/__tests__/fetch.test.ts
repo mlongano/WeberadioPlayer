@@ -1,5 +1,6 @@
 import {
   clearHeroConfigCache,
+  DEFAULT_EPISODE_COVER_URL,
   fetchHeroConfig,
   flattenEpisode,
   strapiFetch,
@@ -115,6 +116,26 @@ describe('flattenEpisode', () => {
     expect(result.podcast.schools).toEqual([
       { id: 100, name: 'Scuola Test', short_name: 'ST', slug: 'scuola-test' },
     ]);
+  });
+
+  it('falls back to podcast cover when episode cover is missing', () => {
+    const result = flattenEpisode({
+      ...mockEpisodeQuery,
+      cover: null,
+    });
+    expect(result.coverImageUrl).toBe('https://api.test.com/uploads/podcast-cover.jpg');
+  });
+
+  it('falls back to default logo when both episode and podcast covers are missing', () => {
+    const result = flattenEpisode({
+      ...mockEpisodeQuery,
+      cover: null,
+      podcast: mockEpisodeQuery.podcast
+        ? { ...mockEpisodeQuery.podcast, cover: null }
+        : null,
+    });
+    expect(result.coverImageUrl).toBe(DEFAULT_EPISODE_COVER_URL);
+    expect(result.podcast.coverImageUrl).toBe(DEFAULT_EPISODE_COVER_URL);
   });
 });
 
