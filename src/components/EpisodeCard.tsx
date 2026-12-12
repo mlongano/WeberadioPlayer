@@ -185,7 +185,7 @@ export default function EpisodeCard({
         style={{
           width: 300,
           height: 300,
-          backgroundColor: '#6b21a8',
+          backgroundColor: theme.colors.surfaceVariant,
           borderRadius: 20,
           alignSelf: 'center',
         }}

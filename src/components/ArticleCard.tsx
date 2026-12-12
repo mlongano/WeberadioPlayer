@@ -12,11 +12,11 @@ const ArticleCard: React.FC<{ post: PostQuery }> = ({ post }) => {
 
   const markdownStyle = useMemo(() => ({
     body: {
-      backgroundColor: theme.colors.background,
-      color: theme.colors.onBackground,
+      backgroundColor: 'transparent',
+      color: theme.colors.onSurface,
       fontSize: 14,
     },
-  }), [theme.colors.background, theme.colors.onBackground]);
+  }), [theme.colors.onSurface]);
 
   return (
     <Card key={post.slug} accessible={true} accessibilityLabel={`Articolo: ${post.title}`}>

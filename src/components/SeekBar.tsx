@@ -76,7 +76,8 @@ const SeekBar = ({
         value={currentPosition}
         style={styles.slider}
         minimumTrackTintColor={theme.colors.primary}
-        maximumTrackTintColor={theme.colors.shadow}
+        maximumTrackTintColor={theme.colors.surfaceVariant}
+        thumbTintColor={theme.colors.primary}
         accessibilityLabel="Posizione brano"
         />
     </View>

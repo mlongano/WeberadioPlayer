@@ -1,8 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import { View, StyleSheet, Animated, Easing } from 'react-native';
-import { ActivityIndicator } from 'react-native-paper';
+import { ActivityIndicator, useTheme } from 'react-native-paper';
 
 const LoadingSpinner: React.FC = () => {
+  const theme = useTheme();
   const rotateAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -30,7 +31,7 @@ const LoadingSpinner: React.FC = () => {
   });
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       {/*<Animated.View style={[styles.loadingSpinner, { transform: [{ rotate: spin }] }]} /> */}
       <ActivityIndicator size={60} accessibilityLabel="Caricamento in corso" />
     </View>

@@ -3,6 +3,7 @@ import { Config } from '@/src/utils/config';
 import LoadingSpinner from './LoadingSpinner';
 import EpisodeCard from './EpisodeCard';
 import { FlatList, RefreshControl } from 'react-native';
+import { useTheme } from 'react-native-paper';
 import { flattenEpisode } from '@/src/api/fetch';
 import { Episode, EpisodeQuery } from '@/src/api/types';
 import { audioManager } from '@/src/services/AudioManager';
@@ -12,6 +13,7 @@ const RandomEpisode: React.FC<{ episodes: EpisodeQuery[] }> = ({
 }: {
   episodes: EpisodeQuery[];
 }) => {
+  const theme = useTheme();
   const [selectedEpisode, setSelectedEpisode] = useState<Episode | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
@@ -74,6 +76,7 @@ const RandomEpisode: React.FC<{ episodes: EpisodeQuery[] }> = ({
     <LoadingSpinner />
   ) : (
     <FlatList
+      style={{ flex: 1, backgroundColor: theme.colors.background }}
       data={[selectedEpisode]}
       renderItem={renderItem}
       keyExtractor={() => 'random-episode-card'}

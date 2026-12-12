@@ -98,11 +98,11 @@ export default function App(): React.JSX.Element {
       backgroundColor: theme.colors.background,
     },
     announcementCard: {
-      marginHorizontal: 16,
-      marginTop: 8,
+      marginHorizontal: 20,
+      marginTop: 10,
       paddingVertical: 8,
       paddingHorizontal: 12,
-      borderRadius: 12,
+      borderRadius: 14,
       backgroundColor: theme.colors.secondaryContainer,
       borderWidth: 1,
       borderColor: theme.colors.outlineVariant,
@@ -193,34 +193,6 @@ export default function App(): React.JSX.Element {
 
   return (
     <ScrollView style={styles.container}>
-      {announcement?.active && announcement.title ? (
-        <TouchableOpacity
-          style={styles.announcementCard}
-          activeOpacity={announcementUrl ? 0.75 : 1}
-          disabled={!announcementUrl}
-          onPress={() => {
-            if (announcementUrl) {
-              Linking.openURL(announcementUrl);
-            }
-          }}
-          accessibilityRole={announcementUrl ? 'link' : 'text'}
-          accessibilityLabel={`${announcement.eyebrow ?? ''} ${announcement.title}`}
-        >
-          <View style={styles.announcementContent}>
-            {announcement.eyebrow ? (
-              <Text style={styles.announcementEyebrow} numberOfLines={1}>
-                {announcement.eyebrow}
-              </Text>
-            ) : null}
-            <Text style={styles.announcementTitle} numberOfLines={2}>
-              {announcement.title}
-            </Text>
-          </View>
-          {announcementUrl ? (
-            <Text style={styles.announcementArrow}>→</Text>
-          ) : null}
-        </TouchableOpacity>
-      ) : null}
       <Header
         color={theme.colors.primary}
         titleSize={20}
@@ -265,6 +237,35 @@ export default function App(): React.JSX.Element {
           Torna alla diretta
         </Button>
       )}
+
+      {announcement?.active && announcement.title ? (
+        <TouchableOpacity
+          style={styles.announcementCard}
+          activeOpacity={announcementUrl ? 0.75 : 1}
+          disabled={!announcementUrl}
+          onPress={() => {
+            if (announcementUrl) {
+              Linking.openURL(announcementUrl);
+            }
+          }}
+          accessibilityRole={announcementUrl ? 'link' : 'text'}
+          accessibilityLabel={`${announcement.eyebrow ?? ''} ${announcement.title}`}
+        >
+          <View style={styles.announcementContent}>
+            {announcement.eyebrow ? (
+              <Text style={styles.announcementEyebrow} numberOfLines={1}>
+                {announcement.eyebrow}
+              </Text>
+            ) : null}
+            <Text style={styles.announcementTitle} numberOfLines={2}>
+              {announcement.title}
+            </Text>
+          </View>
+          {announcementUrl ? (
+            <Text style={styles.announcementArrow}>→</Text>
+          ) : null}
+        </TouchableOpacity>
+      ) : null}
 
       <TouchableOpacity
         style={styles.networkTeaser}

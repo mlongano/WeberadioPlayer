@@ -14,7 +14,7 @@ const ErrorMessage: React.FC<ErrorMessageProps> = ({
   const theme = useTheme();
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <Text variant="headlineSmall" style={[styles.icon]}>
         ⚠
       </Text>

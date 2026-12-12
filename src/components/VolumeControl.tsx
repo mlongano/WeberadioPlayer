@@ -29,7 +29,8 @@ export default function VolumeControl(
         value={volume}
         style={{ flex: 1, marginLeft: 0, marginRight: 10, marginTop: 10, marginBottom: 10 }}
         minimumTrackTintColor={theme.colors.primary}
-        maximumTrackTintColor={theme.colors.shadow}
+        maximumTrackTintColor={theme.colors.surfaceVariant}
+        thumbTintColor={theme.colors.primary}
         accessibilityLabel="Volume"
       />
       <Icon.Button name='volume-down' color={theme.colors.primary} backgroundColor={'transparent'} size={20}

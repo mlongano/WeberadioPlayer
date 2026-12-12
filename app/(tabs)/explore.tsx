@@ -10,8 +10,6 @@ import {
   Button,
   IconButton,
 } from 'react-native-paper';
-import Colors from '@/constants/Colors';
-import { useColorScheme } from '@/src/components/useColorScheme';
 import {
   episodesFetchAll,
   flattenEpisode,
@@ -83,7 +81,6 @@ const ExploreScreen: React.FC = () => {
   const listRef = useRef<FlatList>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const CONTENT_OFFSET_THRESHOLD = 300;
-  const colorScheme = useColorScheme();
 
   const router = useRouter();
 
@@ -547,7 +544,7 @@ const ExploreScreen: React.FC = () => {
         {showScrollTop && (
           <IconButton
             icon="arrow-up-bold-circle"
-            iconColor={Colors[colorScheme].tint}
+            iconColor={theme.colors.primary}
             size={40}
             style={styles.scrollTopButton}
             onPress={() => {

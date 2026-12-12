@@ -1,13 +1,13 @@
 import FontAwesome from '@expo/vector-icons/FontAwesome';
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import { useFonts } from 'expo-font';
-import { Stack, useRouter } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
+import * as SystemUI from 'expo-system-ui';
 
 import { useColorScheme } from 'react-native';
-import React, { useEffect } from 'react';
-import { Provider as PaperProvider } from 'react-native-paper';
-import { MD3DarkTheme, MD3LightTheme } from 'react-native-paper';
+import React, { useEffect, useMemo } from 'react';
+import { MD3DarkTheme, MD3LightTheme, Provider as PaperProvider } from 'react-native-paper';
 import { episodeFetchFirst, flattenEpisode } from '../src/api/fetch';
 import { audioManager } from '../src/services/AudioManager';
 import { episodeStorageService } from '../src/services/EpisodeStorageService';
@@ -111,10 +111,32 @@ function RootLayoutNav() {
   const colorScheme = useColorScheme();
   if (__DEV__) console.log('colorScheme: ', colorScheme);
   const isDarkMode = colorScheme === 'dark';
-  const theme = isDarkMode ? MD3DarkTheme : MD3LightTheme;
+  const paperTheme = isDarkMode ? MD3DarkTheme : MD3LightTheme;
+  const navigationTheme = useMemo(() => {
+    const baseTheme = isDarkMode ? DarkTheme : DefaultTheme;
+    return {
+      ...baseTheme,
+      dark: isDarkMode,
+      colors: {
+        ...baseTheme.colors,
+        primary: paperTheme.colors.primary,
+        background: paperTheme.colors.background,
+        card: paperTheme.colors.surface,
+        text: paperTheme.colors.onSurface,
+        border: paperTheme.colors.outlineVariant,
+        notification: paperTheme.colors.error,
+      },
+    };
+  }, [isDarkMode, paperTheme]);
+
+  useEffect(() => {
+    SystemUI.setBackgroundColorAsync(paperTheme.colors.background).catch(() => {});
+  }, [paperTheme.colors.background]);
+
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <PaperProvider theme={theme}>
+    <ThemeProvider value={navigationTheme}>
+      <PaperProvider theme={paperTheme}>
+        <StatusBar style={isDarkMode ? 'light' : 'dark'} />
         <Stack>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen

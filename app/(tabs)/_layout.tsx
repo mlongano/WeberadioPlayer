@@ -3,10 +3,9 @@ import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { Link } from 'expo-router';
 import { BottomTabBar, BottomTabBarProps, Tabs } from 'expo-router/js-tabs';
 import { Pressable, View, type ColorValue } from 'react-native';
+import { useTheme } from 'react-native-paper';
 
-import Colors from '@/constants/Colors';
 import MiniPlayer from '@/src/components/MiniPlayer';
-import { useColorScheme } from '@/src/components/useColorScheme';
 import { useClientOnlyValue } from '@/src/components/useClientOnlyValue';
 import { useNotificationPreferences } from '@/src/hooks/useNotificationPreferences';
 
@@ -30,7 +29,7 @@ function TabBarIcon(props: {
 }
 
 export default function TabLayout() {
-  const colorScheme = useColorScheme();
+  const theme = useTheme();
   const { preferences: notificationPrefs } = useNotificationPreferences();
   const renderTabBar = useCallback(
     (props: BottomTabBarProps) => (
@@ -46,12 +45,19 @@ export default function TabLayout() {
     <Tabs
       tabBar={renderTabBar}
       screenOptions={{
-        tabBarActiveTintColor: Colors[colorScheme].tint,
+        tabBarActiveTintColor: theme.colors.primary,
+        tabBarInactiveTintColor: theme.colors.onSurfaceVariant,
         // Disable the static render of the header on web
         // to prevent a hydration error in React Navigation v6.
         headerShown: useClientOnlyValue(false, true),
+        headerStyle: {
+          backgroundColor: theme.colors.surface,
+          borderBottomColor: theme.colors.outlineVariant,
+        },
+        headerTintColor: theme.colors.onSurface,
         tabBarStyle: {
-          backgroundColor: Colors[colorScheme].background,
+          backgroundColor: theme.colors.surface,
+          borderTopColor: theme.colors.outlineVariant,
         },
       }}>
       <Tabs.Screen
@@ -72,7 +78,7 @@ export default function TabLayout() {
                     <FontAwesome
                       name={notificationPrefs.enabled ? 'bell' : 'bell-o'}
                       size={22}
-                      color={Colors[colorScheme].tint}
+                      color={theme.colors.primary}
                       style={{ marginRight: 16, opacity: pressed ? 0.5 : 1 }}
                     />
                   )}
@@ -87,7 +93,7 @@ export default function TabLayout() {
                     <FontAwesome
                       name="info-circle"
                       size={25}
-                      color={Colors[colorScheme].tint}
+                      color={theme.colors.primary}
                       style={{ marginRight: 15, opacity: pressed ? 0.5 : 1 }}
                     />
                   )}

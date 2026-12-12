@@ -274,7 +274,7 @@ const PodcastsScreen: React.FC = () => {
       width: 56,
       height: 56,
       borderRadius: 8,
-      backgroundColor: '#6b21a8',
+      backgroundColor: theme.colors.surfaceVariant,
     },
     continueTextCol: {
       flex: 1,
