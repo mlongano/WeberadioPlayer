@@ -2,7 +2,7 @@
   "expo": {
     "name": "WeBeRadioApp",
     "slug": "webe-radio-app",
-    "version": "5.4.0",
+    "version": "5.5.0",
     "orientation": "default",
     "icon": "./app/assets/logo.png",
     "scheme": "webe",
@@ -13,7 +13,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "radio.webe.app",
-      "buildNumber": "2.6.0",
+      "buildNumber": "2.7.0",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "CFBundleDevelopmentRegion": "it",
@@ -31,7 +31,7 @@
         "backgroundColor": "#ffffff"
       },
       "package": "radio.webe.app",
-      "versionCode": 36,
+      "versionCode": 37,
       "googleServicesFile": "./secrets/google-services.json",
       "permissions": [
         "android.permission.WAKE_LOCK",
@@ -93,7 +93,8 @@
         }
       ],
       "./plugins/withIosPodDeploymentTarget.js",
-      "./plugins/withAndroidAuto.js"
+      "./plugins/withAndroidAuto.js",
+      "./plugins/withCarPlay.js"
     ],
     "experiments": {
       "typedRoutes": true

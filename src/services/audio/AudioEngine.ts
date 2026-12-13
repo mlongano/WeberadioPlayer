@@ -49,5 +49,8 @@ export interface AudioEngine {
   setVolume(volume: number): Promise<void>;
   updateNowPlaying(metadata: AudioLockScreenMetadata): void;
   subscribeStatus(listener: (status: AudioEngineStatus) => void): () => void;
+  supportsNativeTimedMetadata?(): boolean;
+  subscribeTimedMetadata?(listener: (rawTitle: string) => void): () => void;
+  subscribeExternalPlayback?(listener: () => void): () => void;
   dispose(): void;
 }

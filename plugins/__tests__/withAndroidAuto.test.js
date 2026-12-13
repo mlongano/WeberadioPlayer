@@ -143,6 +143,11 @@ dependencies {
       ]) {
         expect(fs.existsSync(path.join(kotlinDir, file))).toBe(true);
       }
+
+      const serviceSource = fs.readFileSync(path.join(kotlinDir, 'WeBeAutoMediaService.kt'), 'utf8');
+      expect(serviceSource).toContain('"Icy-MetaData" to "1"');
+      expect(serviceSource).toContain('override fun onMetadata');
+      expect(serviceSource).toContain('is IcyInfo');
     });
   });
 });

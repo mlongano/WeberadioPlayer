@@ -361,6 +361,36 @@ class WeBeAutoCatalog(private val context: Context) {
         return enriched
     }
 
+    fun buildLiveTrackInfoFromIcyTitle(rawTitle: String, listeners: Int = 0): LiveTrackInfo? {
+        val parsed = WeBeAutoParser.parseIcyStreamTitle(rawTitle, listeners) ?: return null
+        val coverUrl = if (parsed.artist.isNotEmpty() || parsed.title.isNotEmpty()) {
+            fetchItunesCoverUrl(parsed.artist, parsed.title)
+        } else {
+            null
+        }
+        val enriched = parsed.copy(coverUrl = coverUrl)
+        synchronized(cacheLock) {
+            liveInfoCache = TimedValue(enriched, System.currentTimeMillis())
+        }
+        return enriched
+    }
+
+    /**
+     * Silently pre-warms iTunes artwork cache from status-json.xsl for the upcoming track
+     * without overwriting currently displayed in-band playback metadata.
+     */
+    fun prefetchCoverForLiveStatus() {
+        val body = httpGet(WeBeAutoParser.ICECAST_STATUS_URL) ?: return
+        val parsed = try {
+            WeBeAutoParser.parseIcecastStatusJson(body)
+        } catch (_: Exception) {
+            null
+        } ?: return
+        if (parsed.artist.isNotEmpty() || parsed.title.isNotEmpty()) {
+            fetchItunesCoverUrl(parsed.artist, parsed.title)
+        }
+    }
+
     fun buildLiveMediaMetadata(liveInfo: LiveTrackInfo?): MediaMetadata {
         val hasTrack = liveInfo != null && liveInfo.title.isNotEmpty()
         val displayTitle = if (hasTrack) liveInfo!!.title else LIVE_FALLBACK_TITLE

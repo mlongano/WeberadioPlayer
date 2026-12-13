@@ -210,6 +210,22 @@ object WeBeAutoParser {
         return result
     }
 
+    fun parseIcyStreamTitle(rawTitle: String, listeners: Int = 0): LiveTrackInfo? {
+        val trimmed = rawTitle.trim()
+        if (trimmed.isEmpty() || trimmed.equals("WeBe Radio", ignoreCase = true)) {
+            return null
+        }
+        val parts = trimmed.split(" - ").map { it.trim() }
+        return LiveTrackInfo(
+            title = parts.getOrElse(0) { "" },
+            artist = parts.getOrElse(1) { "" },
+            year = parts.getOrElse(2) { "" },
+            album = parts.getOrElse(3) { "" },
+            coverUrl = null,
+            listeners = listeners.coerceAtLeast(0)
+        )
+    }
+
     fun parseIcecastStatusJson(json: String): LiveTrackInfo? {
         val icestats = JSONObject(json).optJSONObject("icestats") ?: return null
         val sourceAny = icestats.opt("source") ?: return null
@@ -222,23 +238,11 @@ object WeBeAutoParser {
         val rawTitle = optNonNullString(primarySource, "title")
         val listeners = primarySource.optInt("listeners", 0).coerceAtLeast(0)
 
-        if (rawTitle.isEmpty() || rawTitle.equals("WeBe Radio", ignoreCase = true)) {
-            return LiveTrackInfo(
-                title = "",
-                artist = "",
-                album = "",
-                year = "",
-                coverUrl = null,
-                listeners = listeners
-            )
-        }
-
-        val parts = rawTitle.split(" - ").map { it.trim() }
-        return LiveTrackInfo(
-            title = parts.getOrElse(0) { "" },
-            artist = parts.getOrElse(1) { "" },
-            year = parts.getOrElse(2) { "" },
-            album = parts.getOrElse(3) { "" },
+        return parseIcyStreamTitle(rawTitle, listeners) ?: LiveTrackInfo(
+            title = "",
+            artist = "",
+            album = "",
+            year = "",
             coverUrl = null,
             listeners = listeners
         )

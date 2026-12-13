@@ -48,6 +48,57 @@ class IcecastMetadataService {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private lastFetchAt = 0;
   private inFlightFetch: Promise<SongMetadata | null> | null = null;
+  private nativeSyncMode = false;
+  private hasNativeTrackInSession = false;
+  private lastPrefetchedRawTitle: string | null = null;
+
+  /**
+   * Enable or disable audio-synchronized native timed metadata mode.
+   * Once an in-band native track arrives, status-json polling only updates listener counts
+   * and pre-warms cover art cache without advancing track metadata ahead of playback audio.
+   */
+  setNativeSyncMode(enabled: boolean): void {
+    this.nativeSyncMode = enabled;
+    this.hasNativeTrackInSession = false;
+    this.lastPrefetchedRawTitle = null;
+  }
+
+  /**
+   * Apply a raw track title extracted in-band from native ExoPlayer/AVPlayer at exact playback time.
+   */
+  async handleNativeTimedMetadata(rawTitle: string): Promise<SongMetadata | null> {
+    const trimmed = rawTitle.trim();
+    if (!trimmed || trimmed === 'WeBe Radio') {
+      return null;
+    }
+    this.hasNativeTrackInSession = true;
+    if (trimmed === this.lastRawTitle && this.lastMetadata) {
+      return this.lastMetadata;
+    }
+    return await this.processIcyMetadata(trimmed, this.lastMetadata?.listeners ?? 0);
+  }
+
+  private async prefetchCoverArt(rawTitle: string): Promise<void> {
+    const parsed = this.parseIcyTitle(rawTitle);
+    const cacheKey = `${parsed.title}-${parsed.artist}`.toLowerCase();
+    if (this.coverCache.get(cacheKey) !== undefined) {
+      return;
+    }
+
+    const coverUrl = await this.fetchCoverArt(
+      parsed.artist || '',
+      parsed.title || '',
+      parsed.album || ''
+    );
+    this.coverCache.set(cacheKey, coverUrl);
+
+    if (this.coverCache.size > 100) {
+      const firstKey = this.coverCache.keys().next().value;
+      if (firstKey) {
+        this.coverCache.delete(firstKey);
+      }
+    }
+  }
 
   /**
    * Parse ICY metadata title format: "Title - Artist - Year - Album"
@@ -141,6 +192,23 @@ class IcecastMetadataService {
           typeof primary?.listeners === 'number' && Number.isFinite(primary.listeners)
             ? primary.listeners
             : 0;
+
+        if (this.nativeSyncMode && this.hasNativeTrackInSession) {
+          if (this.lastMetadata && this.lastMetadata.listeners !== listeners) {
+            this.lastMetadata = { ...this.lastMetadata, listeners };
+            this.notifyListeners(this.lastMetadata);
+          }
+          if (
+            rawTitle &&
+            rawTitle !== 'WeBe Radio' &&
+            rawTitle !== this.lastRawTitle &&
+            rawTitle !== this.lastPrefetchedRawTitle
+          ) {
+            this.lastPrefetchedRawTitle = rawTitle;
+            void this.prefetchCoverArt(rawTitle);
+          }
+          return this.lastMetadata;
+        }
 
         if (rawTitle && rawTitle !== 'WeBe Radio') {
           if (rawTitle === this.lastRawTitle && this.lastMetadata) {
@@ -433,6 +501,9 @@ class IcecastMetadataService {
     this.lastRawTitle = null;
     this.lastFetchAt = 0;
     this.inFlightFetch = null;
+    this.nativeSyncMode = false;
+    this.hasNativeTrackInSession = false;
+    this.lastPrefetchedRawTitle = null;
     this.stopPolling();
   }
 }

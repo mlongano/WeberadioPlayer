@@ -336,4 +336,113 @@ describe('fetchNowPlaying', () => {
     icecastMetadataService.pollIfStale(10000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it('syncs track changes to handleNativeTimedMetadata, pre-warms upcoming cover art, and falls back when disabled', async () => {
+    let statusRawTitle = 'First Song - Artist One - 2020 - Album One';
+    let statusListeners = 4;
+
+    const fetchMock = jest.fn((url: string) => {
+      if (url.includes('status-json.xsl')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              icestats: {
+                source: {
+                  title: statusRawTitle,
+                  listeners: statusListeners,
+                },
+              },
+            }),
+        });
+      }
+      if (url.includes('Artist%20One') || url.includes('Artist+One')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              results: [{ artworkUrl100: 'https://is1-ssl.mzstatic.com/art1/100x100bb.jpg' }],
+            }),
+        });
+      }
+      if (url.includes('Artist%20Two') || url.includes('Artist+Two')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              results: [{ artworkUrl100: 'https://is1-ssl.mzstatic.com/art2/100x100bb.jpg' }],
+            }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ results: [] }) });
+    });
+    global.fetch = fetchMock as unknown as jest.Mock;
+
+    const received: unknown[] = [];
+    const listener = (meta: unknown) => received.push(meta);
+    icecastMetadataService.addListener(listener);
+
+    try {
+      // Enable native sync mode: before first in-band event arrives, status-json bootstraps initial track
+      icecastMetadataService.setNativeSyncMode(true);
+      const bootstrapped = await icecastMetadataService.fetchNowPlaying();
+      expect(bootstrapped?.title).toBe('First Song');
+      expect(bootstrapped?.listeners).toBe(4);
+
+      // In-band frame confirms First Song (activates native sync lock) and deduplicates identical repeat
+      const nativeFirst = await icecastMetadataService.handleNativeTimedMetadata(
+        'First Song - Artist One - 2020 - Album One',
+      );
+      expect(nativeFirst?.title).toBe('First Song');
+
+      const countBeforeAdvance = received.length;
+      const callsBeforeAdvance = fetchMock.mock.calls.length;
+
+      // Server switches early to Next Song & listeners rise to 9: UI keeps First Song, updates listeners & pre-warms cover art
+      statusRawTitle = 'Next Song - Artist Two - 2024 - Album Two';
+      statusListeners = 9;
+      const lockedMeta = await icecastMetadataService.fetchNowPlaying();
+      expect(lockedMeta?.title).toBe('First Song');
+      expect(lockedMeta?.coverUrl).toBe('https://is1-ssl.mzstatic.com/art1/600x600bb.jpg');
+      expect(lockedMeta?.listeners).toBe(9);
+      expect(received.length).toBe(countBeforeAdvance + 1);
+
+      // Let background pre-warm cover fetch complete
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      const itunesCallsDuringPrewarm = fetchMock.mock.calls.filter(([u]) =>
+        String(u).includes('itunes.apple.com'),
+      ).length;
+      expect(itunesCallsDuringPrewarm).toBe(2);
+
+      // Deduplicate subsequent identical timed event
+      const repeatedFirst = await icecastMetadataService.handleNativeTimedMetadata(
+        'First Song - Artist One - 2020 - Album One',
+      );
+      expect(repeatedFirst?.title).toBe('First Song');
+
+      // When native ICY/ID3 frame actually reaches audio playback, artwork hits pre-warmed cache with 0 extra API calls!
+      const callsBeforeNextNative = fetchMock.mock.calls.length;
+      const nativeNext = await icecastMetadataService.handleNativeTimedMetadata(
+        'Next Song - Artist Two - 2024 - Album Two',
+      );
+      expect(nativeNext).toEqual({
+        title: 'Next Song',
+        artist: 'Artist Two',
+        album: 'Album Two',
+        year: '2024',
+        coverUrl: 'https://is1-ssl.mzstatic.com/art2/600x600bb.jpg',
+        listeners: 9,
+      });
+      expect(fetchMock.mock.calls.length).toBe(callsBeforeNextNative);
+      expect(callsBeforeAdvance).toBeGreaterThan(0);
+
+      // Disabling native sync mode restores direct status-json track updates
+      icecastMetadataService.setNativeSyncMode(false);
+      statusRawTitle = 'Third Song - Artist Three - 2025 - Album Three';
+      const unlocked = await icecastMetadataService.fetchNowPlaying();
+      expect(unlocked?.title).toBe('Third Song');
+    } finally {
+      icecastMetadataService.removeListener(listener);
+    }
+  });
 });

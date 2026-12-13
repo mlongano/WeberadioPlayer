@@ -13,6 +13,7 @@ import {
   AudioLockScreenMetadata,
   AudioSource,
 } from './AudioEngine';
+import { WeBeAudioBridge } from '../../../modules/webe-audio-bridge';
 
 function clampVolume(volume: number): number {
   if (!Number.isFinite(volume)) return 0.5;
@@ -36,12 +37,32 @@ export class ExpoAudioEngine implements AudioEngine {
   private player: AudioPlayer | null = null;
   private statusSubscription: { remove: () => void } | null = null;
   private statusListeners = new Set<(status: AudioEngineStatus) => void>();
+  private timedMetadataListeners = new Set<(rawTitle: string) => void>();
+  private externalPlaybackListeners = new Set<() => void>();
+  private bridgeTimedSub: { remove: () => void } | null = null;
+  private bridgeCarPlaySub: { remove: () => void } | null = null;
   private initPromise: Promise<void> | null = null;
   private currentVolume = 0.5;
   private isLockScreenActive = false;
   private lockScreenSyncedForPlaying = false;
+  private isCurrentSourceLive = false;
   private lastMetadata: AudioLockScreenMetadata | null = null;
   private lastControls: AudioLockScreenControls | undefined = undefined;
+
+  private ensureBridgeSubscriptions(): void {
+    if (!this.bridgeTimedSub) {
+      this.bridgeTimedSub = WeBeAudioBridge.addTimedMetadataListener((event) => {
+        if (event?.rawTitle) {
+          this.timedMetadataListeners.forEach((listener) => listener(event.rawTitle));
+        }
+      });
+    }
+    if (!this.bridgeCarPlaySub) {
+      this.bridgeCarPlaySub = WeBeAudioBridge.addCarPlayPlaybackListener(() => {
+        this.externalPlaybackListeners.forEach((listener) => listener());
+      });
+    }
+  }
 
   initialize(): Promise<void> {
     if (!this.initPromise) {
@@ -117,6 +138,9 @@ export class ExpoAudioEngine implements AudioEngine {
     initialVolume?: number
   ): Promise<void> {
     await this.initialize();
+    this.ensureBridgeSubscriptions();
+    WeBeAudioBridge.notifyAppPlaybackStarted();
+
     if (typeof initialVolume === 'number') {
       this.currentVolume = clampVolume(initialVolume);
     }
@@ -124,14 +148,25 @@ export class ExpoAudioEngine implements AudioEngine {
     const player = this.ensurePlayer();
     this.lastMetadata = metadata;
     this.lastControls = controls;
+    this.isCurrentSourceLive = Boolean(source.isLiveStream);
+
+    const headers: Record<string, string> = {
+      'User-Agent': 'WeBeRadioApp/1.0',
+    };
+    if (Platform.OS === 'android' && this.isCurrentSourceLive) {
+      headers['Icy-MetaData'] = '1';
+    }
 
     player.replace({
       uri: source.url,
-      headers: {
-        'User-Agent': 'WeBeRadioApp/1.0',
-      },
+      headers,
       name: source.title,
     });
+    if (this.isCurrentSourceLive) {
+      WeBeAudioBridge.attachLiveMetadata(player);
+    } else {
+      WeBeAudioBridge.detachLiveMetadata();
+    }
     player.volume = this.currentVolume;
     this.lockScreenSyncedForPlaying = false;
     player.setActiveForLockScreen(true, toExpoMetadata(metadata), controls);
@@ -144,6 +179,8 @@ export class ExpoAudioEngine implements AudioEngine {
     controls?: AudioLockScreenControls
   ): Promise<void> {
     await this.initialize();
+    this.ensureBridgeSubscriptions();
+    WeBeAudioBridge.notifyAppPlaybackStarted();
     const player = this.ensurePlayer();
 
     const nextMetadata = metadata ?? this.lastMetadata;
@@ -152,6 +189,9 @@ export class ExpoAudioEngine implements AudioEngine {
     if (controls) this.lastControls = controls;
 
     this.lockScreenSyncedForPlaying = false;
+    if (this.isCurrentSourceLive) {
+      WeBeAudioBridge.attachLiveMetadata(player);
+    }
     if (!this.isLockScreenActive && nextMetadata) {
       player.setActiveForLockScreen(true, toExpoMetadata(nextMetadata), nextControls);
       this.isLockScreenActive = true;
@@ -170,10 +210,13 @@ export class ExpoAudioEngine implements AudioEngine {
   async stop(clearLockScreen = true): Promise<void> {
     if (!this.player) return;
     this.player.pause();
-    if (clearLockScreen && this.isLockScreenActive) {
-      // Use setActiveForLockScreen(false) rather than clearLockScreenControls()
-      // so expo-audio Android resets isActiveForLockScreen = false cleanly.
-      this.player.setActiveForLockScreen(false);
+    WeBeAudioBridge.detachLiveMetadata();
+    if (this.isLockScreenActive) {
+      if (clearLockScreen) {
+        // Use setActiveForLockScreen(false) rather than clearLockScreenControls()
+        // so expo-audio Android resets isActiveForLockScreen = false cleanly.
+        this.player.setActiveForLockScreen(false);
+      }
       this.isLockScreenActive = false;
     }
     this.lockScreenSyncedForPlaying = false;
@@ -196,6 +239,33 @@ export class ExpoAudioEngine implements AudioEngine {
     if (this.player && this.isLockScreenActive) {
       this.player.updateLockScreenMetadata(toExpoMetadata(metadata));
     }
+    if (this.isCurrentSourceLive) {
+      WeBeAudioBridge.updateCarPlayLiveMetadata(
+        metadata.title,
+        metadata.artist ?? '',
+        metadata.artworkUrl ?? null
+      );
+    }
+  }
+
+  supportsNativeTimedMetadata(): boolean {
+    return WeBeAudioBridge.isAvailable();
+  }
+
+  subscribeTimedMetadata(listener: (rawTitle: string) => void): () => void {
+    this.ensureBridgeSubscriptions();
+    this.timedMetadataListeners.add(listener);
+    return () => {
+      this.timedMetadataListeners.delete(listener);
+    };
+  }
+
+  subscribeExternalPlayback(listener: () => void): () => void {
+    this.ensureBridgeSubscriptions();
+    this.externalPlaybackListeners.add(listener);
+    return () => {
+      this.externalPlaybackListeners.delete(listener);
+    };
   }
 
   subscribeStatus(listener: (status: AudioEngineStatus) => void): () => void {
@@ -206,6 +276,11 @@ export class ExpoAudioEngine implements AudioEngine {
   }
 
   dispose(): void {
+    WeBeAudioBridge.detachLiveMetadata();
+    this.bridgeTimedSub?.remove();
+    this.bridgeTimedSub = null;
+    this.bridgeCarPlaySub?.remove();
+    this.bridgeCarPlaySub = null;
     this.statusSubscription?.remove();
     this.statusSubscription = null;
     if (this.player) {
@@ -218,5 +293,7 @@ export class ExpoAudioEngine implements AudioEngine {
       this.player = null;
     }
     this.statusListeners.clear();
+    this.timedMetadataListeners.clear();
+    this.externalPlaybackListeners.clear();
   }
 }

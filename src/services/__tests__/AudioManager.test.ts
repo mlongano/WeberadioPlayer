@@ -6,8 +6,10 @@ import {
 } from '../audio/AudioEngine';
 import { SongMetadata } from '../IcecastMetadataService';
 
-function createMockEngine() {
+function createMockEngine(options?: { supportsNativeTimedMetadata?: boolean }) {
   let statusListener: ((status: AudioEngineStatus) => void) | null = null;
+  let timedMetadataListener: ((rawTitle: string) => void) | null = null;
+  let externalPlaybackListener: (() => void) | null = null;
 
   const engine: jest.Mocked<AudioEngine> = {
     initialize: jest.fn().mockResolvedValue(undefined),
@@ -26,6 +28,23 @@ function createMockEngine() {
         }
       };
     }),
+    supportsNativeTimedMetadata: jest.fn(() => options?.supportsNativeTimedMetadata ?? false),
+    subscribeTimedMetadata: jest.fn((listener: (rawTitle: string) => void) => {
+      timedMetadataListener = listener;
+      return () => {
+        if (timedMetadataListener === listener) {
+          timedMetadataListener = null;
+        }
+      };
+    }),
+    subscribeExternalPlayback: jest.fn((listener: () => void) => {
+      externalPlaybackListener = listener;
+      return () => {
+        if (externalPlaybackListener === listener) {
+          externalPlaybackListener = null;
+        }
+      };
+    }),
     dispose: jest.fn(),
   };
 
@@ -33,6 +52,12 @@ function createMockEngine() {
     engine,
     emitStatus: (status: AudioEngineStatus) => {
       statusListener?.(status);
+    },
+    emitTimedMetadata: (rawTitle: string) => {
+      timedMetadataListener?.(rawTitle);
+    },
+    emitExternalPlayback: () => {
+      externalPlaybackListener?.();
     },
   };
 }
@@ -52,6 +77,8 @@ function createMockMetadataService() {
     startPolling: jest.fn(),
     stopPolling: jest.fn(),
     pollIfStale: jest.fn(),
+    setNativeSyncMode: jest.fn(),
+    handleNativeTimedMetadata: jest.fn().mockResolvedValue(null),
   };
 
   return {
@@ -743,5 +770,59 @@ describe('AudioManager', () => {
       didJustFinish: false,
     });
     expect(service.pollIfStale).not.toHaveBeenCalled();
+  });
+
+  it('forwards native timed metadata only while radio is playing and manages setNativeSyncMode', async () => {
+    const { engine, emitTimedMetadata } = createMockEngine({ supportsNativeTimedMetadata: true });
+    const { service } = createMockMetadataService();
+    const manager = new AudioManager(engine, service, { debounceMs: 0 });
+
+    // Before radio starts -> ignored
+    emitTimedMetadata('Ignored - Artist');
+    expect(service.handleNativeTimedMetadata).not.toHaveBeenCalled();
+
+    // Playing radio enables native sync mode and forwards events
+    await manager.playRadio(radioSource);
+    expect(service.setNativeSyncMode).toHaveBeenCalledWith(true);
+
+    emitTimedMetadata('Live Song - Band - 2024 - Album');
+    expect(service.handleNativeTimedMetadata).toHaveBeenCalledWith(
+      'Live Song - Band - 2024 - Album',
+    );
+
+    // Stopping radio disables native sync mode and stops forwarding
+    await manager.stop();
+    expect(service.setNativeSyncMode).toHaveBeenCalledWith(false);
+
+    (service.handleNativeTimedMetadata as jest.Mock).mockClear();
+    emitTimedMetadata('Paused Song - Band');
+    expect(service.handleNativeTimedMetadata).not.toHaveBeenCalled();
+
+    // Switching to podcast also disables native sync mode
+    (service.setNativeSyncMode as jest.Mock).mockClear();
+    await manager.playRadio(radioSource);
+    await manager.playPodcast(podcastSource);
+    expect(service.setNativeSyncMode).toHaveBeenCalledWith(false);
+    emitTimedMetadata('Podcast Ignored - Band');
+    expect(service.handleNativeTimedMetadata).not.toHaveBeenCalled();
+  });
+
+  it('yields cleanly without clearing Lock Screen when external CarPlay playback starts', async () => {
+    const { engine, emitExternalPlayback } = createMockEngine({
+      supportsNativeTimedMetadata: true,
+    });
+    const { service } = createMockMetadataService();
+    const manager = new AudioManager(engine, service, { debounceMs: 0 });
+
+    await manager.playRadio(radioSource);
+    expect(manager.getSnapshot().isPlaying).toBe(true);
+
+    emitExternalPlayback();
+    await Promise.resolve();
+
+    expect(service.setNativeSyncMode).toHaveBeenCalledWith(false);
+    expect(service.stopPolling).toHaveBeenCalled();
+    expect(engine.stop).toHaveBeenCalledWith(false);
+    expect(manager.getSnapshot().isPlaying).toBe(false);
   });
 });

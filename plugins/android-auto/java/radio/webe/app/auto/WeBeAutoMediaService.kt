@@ -9,6 +9,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Metadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -16,6 +17,8 @@ import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.metadata.icy.IcyInfo
+import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
@@ -58,6 +61,12 @@ class WeBeAutoMediaService : MediaLibraryService() {
     @Volatile
     private var progressSaveFuture: ScheduledFuture<*>? = null
 
+    @Volatile
+    private var hasReceivedInBandIcy = false
+
+    @Volatile
+    private var lastInBandRawTitle: String? = null
+
     private var liveRetryCount = 0
 
     private val playerListener = object : Player.Listener {
@@ -89,16 +98,50 @@ class WeBeAutoMediaService : MediaLibraryService() {
                 }
             }
             if (mediaItem?.mediaId == WeBeAutoCatalog.MEDIA_ID_LIVE_WEBE) {
+                hasReceivedInBandIcy = false
+                lastInBandRawTitle = null
                 refreshLiveMetadataAsync(forceRefresh = true)
                 if (exoPlayer.isPlaying) {
                     startLivePolling()
                     stopProgressSaving()
                 }
             } else {
+                hasReceivedInBandIcy = false
+                lastInBandRawTitle = null
                 liveMetadataPlayer.updateLiveMetadata(null)
                 stopLivePolling()
                 if (exoPlayer.isPlaying) {
                     startProgressSaving()
+                }
+            }
+        }
+
+        override fun onMetadata(metadata: Metadata) {
+            if (!liveMetadataPlayer.isPlayingLiveStream()) return
+            for (i in 0 until metadata.length()) {
+                val rawTitle = when (val entry = metadata.get(i)) {
+                    is IcyInfo -> entry.title?.trim().orEmpty()
+                    is TextInformationFrame -> {
+                        if (entry.id == "TIT2") entry.values.firstOrNull()?.trim().orEmpty() else ""
+                    }
+                    else -> ""
+                }
+                if (rawTitle.isEmpty() || rawTitle.equals("WeBe Radio", ignoreCase = true)) {
+                    continue
+                }
+                if (rawTitle == lastInBandRawTitle) {
+                    continue
+                }
+                lastInBandRawTitle = rawTitle
+                hasReceivedInBandIcy = true
+                ioExecutor.submit {
+                    try {
+                        val info = catalog.buildLiveTrackInfoFromIcyTitle(rawTitle) ?: return@submit
+                        val mediaMetadata = catalog.buildLiveMediaMetadata(info)
+                        liveMetadataPlayer.updateLiveMetadata(mediaMetadata)
+                    } catch (_: Exception) {
+                        // Keep existing metadata if cover enrichment fails.
+                    }
                 }
             }
         }
@@ -136,6 +179,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(USER_AGENT)
+            .setDefaultRequestProperties(mapOf("Icy-MetaData" to "1"))
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(15_000)
             .setAllowCrossProtocolRedirects(true)
@@ -247,6 +291,10 @@ class WeBeAutoMediaService : MediaLibraryService() {
 
     private fun refreshLiveMetadataAsync(forceRefresh: Boolean) {
         try {
+            if (hasReceivedInBandIcy) {
+                catalog.prefetchCoverForLiveStatus()
+                return
+            }
             val info = catalog.fetchLiveTrackInfo(forceRefresh = forceRefresh)
             val metadata = catalog.buildLiveMediaMetadata(info)
             liveMetadataPlayer.updateLiveMetadata(metadata)

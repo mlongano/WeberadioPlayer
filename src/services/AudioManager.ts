@@ -39,6 +39,8 @@ export interface MetadataServiceAdapter {
   startPolling(intervalMs?: number): void;
   stopPolling(): void;
   pollIfStale?(minIntervalMs?: number): void;
+  setNativeSyncMode?(enabled: boolean): void;
+  handleNativeTimedMetadata?(rawTitle: string): Promise<SongMetadata | null>;
 }
 
 export interface ProgressStoreAdapter {
@@ -115,6 +117,8 @@ export class AudioManager {
   private listeners = new Set<() => void>();
   private engine: AudioEngine | null = null;
   private statusUnsubscribe: (() => void) | null = null;
+  private timedMetadataUnsubscribe: (() => void) | null = null;
+  private externalPlaybackUnsubscribe: (() => void) | null = null;
   private metadataService: MetadataServiceAdapter;
   private progressStore?: ProgressStoreAdapter;
   private progressSaveIntervalSeconds: number;
@@ -167,11 +171,61 @@ export class AudioManager {
   }
 
   private attachEngine(engine: AudioEngine): void {
-    if (this.statusUnsubscribe) {
-      this.statusUnsubscribe();
-    }
+    this.statusUnsubscribe?.();
+    this.timedMetadataUnsubscribe?.();
+    this.externalPlaybackUnsubscribe?.();
+
     this.engine = engine;
     this.statusUnsubscribe = engine.subscribeStatus(this.handleEngineStatus);
+    this.timedMetadataUnsubscribe =
+      engine.subscribeTimedMetadata?.((rawTitle) => {
+        if (this.state.currentSource && isRadioSource(this.state.currentSource) && this.state.isPlaying) {
+          void this.metadataService.handleNativeTimedMetadata?.(rawTitle);
+        }
+      }) ?? null;
+    this.externalPlaybackUnsubscribe =
+      engine.subscribeExternalPlayback?.(() => {
+        if (this.state.isPlaying) {
+          void this.yieldToExternalPlayback();
+        }
+      }) ?? null;
+  }
+
+  private async yieldToExternalPlayback(): Promise<void> {
+    if (!this.state.isPlaying) return;
+
+    this.clearPendingPlay();
+    this.clearReconnectTimers();
+    this.reconnectAttempts = 0;
+
+    if (isRadioSource(this.state.currentSource)) {
+      this.pendingInitialSeek = null;
+      this.metadataService.setNativeSyncMode?.(false);
+      this.metadataService.stopPolling();
+      this.loadedSourceId = null;
+      this.state = {
+        ...this.state,
+        isPlaying: false,
+        isBuffering: false,
+        currentTime: 0,
+        duration: 0,
+      };
+    } else {
+      this.pendingInitialSeek = null;
+      this.persistCurrentPodcastProgress(true);
+      this.state = {
+        ...this.state,
+        isPlaying: false,
+        isBuffering: false,
+      };
+    }
+
+    this.emitChange();
+    try {
+      await this.getEngine().stop(false);
+    } catch (error) {
+      if (__DEV__) console.log('Error yielding playback to external player:', error);
+    }
   }
 
   // --- Store API (useSyncExternalStore) ---
@@ -310,6 +364,7 @@ export class AudioManager {
       this.clearPendingPlay();
       this.reconnectAttempts = 0;
       this.loadedSourceId = null;
+      this.metadataService.setNativeSyncMode?.(false);
       this.metadataService.stopPolling();
       this.state = {
         ...this.state,
@@ -350,13 +405,15 @@ export class AudioManager {
     this.startPendingPlay();
 
     try {
-      await this.getEngine().loadAndPlay(
+      const engine = this.getEngine();
+      await engine.loadAndPlay(
         source,
         lockScreenMeta,
         { showSeekForward: false, showSeekBackward: false },
         this.state.volume
       );
       this.loadedSourceId = source.id;
+      this.metadataService.setNativeSyncMode?.(Boolean(engine.supportsNativeTimedMetadata?.()));
       this.metadataService.startPolling();
     } catch (error) {
       if (__DEV__) console.log('Error reconnecting radio:', error);
@@ -438,17 +495,20 @@ export class AudioManager {
     this.startPendingPlay();
 
     try {
-      await this.getEngine().loadAndPlay(
+      const engine = this.getEngine();
+      await engine.loadAndPlay(
         radioSource,
         lockScreenMeta,
         { showSeekForward: false, showSeekBackward: false },
         this.state.volume
       );
       this.loadedSourceId = radioSource.id;
+      this.metadataService.setNativeSyncMode?.(Boolean(engine.supportsNativeTimedMetadata?.()));
       this.metadataService.startPolling();
     } catch (error) {
       this.clearPendingPlay();
       this.loadedSourceId = null;
+      this.metadataService.setNativeSyncMode?.(false);
       this.metadataService.stopPolling();
       this.state = {
         ...this.state,
@@ -493,6 +553,7 @@ export class AudioManager {
       }
     }
 
+    this.metadataService.setNativeSyncMode?.(false);
     this.metadataService.stopPolling();
     this.state = {
       ...this.state,
@@ -550,6 +611,7 @@ export class AudioManager {
 
     if (isRadio) {
       this.pendingInitialSeek = null;
+      this.metadataService.setNativeSyncMode?.(false);
       this.metadataService.stopPolling();
       this.loadedSourceId = null;
       this.state = {
@@ -754,8 +816,12 @@ export class AudioManager {
 
     if (this.state.currentSource.type === 'radio' && nextIsPlaying !== this.state.isPlaying) {
       if (nextIsPlaying) {
+        this.metadataService.setNativeSyncMode?.(
+          Boolean(this.getEngine().supportsNativeTimedMetadata?.())
+        );
         this.metadataService.startPolling();
       } else {
+        this.metadataService.setNativeSyncMode?.(false);
         this.metadataService.stopPolling();
       }
     }
