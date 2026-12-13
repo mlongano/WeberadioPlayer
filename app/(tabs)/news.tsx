@@ -1,13 +1,16 @@
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { View, StyleSheet, FlatList, Image } from 'react-native';
 import { Text, useTheme } from 'react-native-paper';
+import { useRouter } from 'expo-router';
 import { fetchHeroConfig, postsFetchAll, queryPosts } from '../../src/api/fetch';
 import { PostQuery } from '../../src/api/types';
 import LoadingSpinner from '@/src/components/LoadingSpinner';
 import ErrorMessage from '@/src/components/ErrorMessage';
 import ArticleCard from '@/src/components/ArticleCard';
+import { cachePost, cachePosts } from '@/src/utils/articleHelpers';
 
 const NewsScreen: React.FC = () => {
+  const router = useRouter();
   const [posts, setPosts] = useState<PostQuery[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -27,7 +30,9 @@ const NewsScreen: React.FC = () => {
         ...queryPosts,
       };
       const posts = await postsFetchAll(query);
-      setPosts(posts);
+      const loadedPosts: PostQuery[] = Array.isArray(posts) ? posts : [];
+      cachePosts(loadedPosts);
+      setPosts(loadedPosts);
     } catch (err) {
       console.error(err);
       setError('Impossibile caricare le notizie.');
@@ -71,12 +76,14 @@ const NewsScreen: React.FC = () => {
   const styles = useMemo(() => StyleSheet.create({
     container: {
       flex: 1,
-      padding: 20,
       backgroundColor: theme.colors.background,
     },
+    listContent: {
+      padding: 16,
+      paddingBottom: 28,
+    },
     separator: {
-      height: 1,
-      marginVertical: 10,
+      height: 14,
     },
     heroBanner: {
       flexDirection: 'row',
@@ -129,9 +136,22 @@ const NewsScreen: React.FC = () => {
     );
   }, [heroImageUrl, styles]);
 
+  const handleOpenPost = useCallback(
+    (post: PostQuery) => {
+      cachePost(post);
+      router.push({
+        pathname: '/article',
+        params: { slug: post.slug },
+      });
+    },
+    [router],
+  );
+
   const renderItem = useCallback(
-    ({ item }: { item: PostQuery }) => <ArticleCard post={item} />,
-    [],
+    ({ item }: { item: PostQuery }) => (
+      <ArticleCard post={item} onPress={handleOpenPost} />
+    ),
+    [handleOpenPost],
   );
 
   const renderSeparator = useCallback(
@@ -150,6 +170,7 @@ const NewsScreen: React.FC = () => {
   return (
     <FlatList
       style={styles.container}
+      contentContainerStyle={styles.listContent}
       data={posts}
       ListHeaderComponent={listHeader ?? undefined}
       renderItem={renderItem}

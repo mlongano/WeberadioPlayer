@@ -6,6 +6,7 @@
  * with a three-tier fallback (iTunes -> MusicBrainz -> Discogs).
  */
 
+import { Platform } from 'react-native';
 import { Config, CoverArtAPIs } from '../utils/config';
 
 export interface SongMetadata {
@@ -15,6 +16,13 @@ export interface SongMetadata {
   year?: string;
   coverUrl?: string;
   listeners?: number;
+  startedAt?: number;
+  durationSec?: number;
+}
+
+interface TrackInfo {
+  coverUrl: string | null;
+  durationSec: number | null;
 }
 
 interface IcecastSourceEntry {
@@ -43,7 +51,7 @@ export function isDefaultCoverUrl(url?: string | null): boolean {
 class IcecastMetadataService {
   private lastMetadata: SongMetadata | null = null;
   private lastRawTitle: string | null = null;
-  private coverCache: Map<string, string | null> = new Map();
+  private trackInfoCache: Map<string, TrackInfo> = new Map();
   private listeners: ((metadata: SongMetadata) => void)[] = [];
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private lastFetchAt = 0;
@@ -75,28 +83,95 @@ class IcecastMetadataService {
     if (trimmed === this.lastRawTitle && this.lastMetadata) {
       return this.lastMetadata;
     }
-    return await this.processIcyMetadata(trimmed, this.lastMetadata?.listeners ?? 0);
+    return await this.processIcyMetadata(trimmed, this.lastMetadata?.listeners ?? 0, {
+      fromNativeTimedMetadata: true,
+    });
   }
 
   private async prefetchCoverArt(rawTitle: string): Promise<void> {
     const parsed = this.parseIcyTitle(rawTitle);
     const cacheKey = `${parsed.title}-${parsed.artist}`.toLowerCase();
-    if (this.coverCache.get(cacheKey) !== undefined) {
+    if (this.trackInfoCache.get(cacheKey) !== undefined) {
       return;
     }
 
-    const coverUrl = await this.fetchCoverArt(
+    const trackInfo = await this.fetchTrackInfo(
       parsed.artist || '',
       parsed.title || '',
       parsed.album || ''
     );
-    this.coverCache.set(cacheKey, coverUrl);
+    this.trackInfoCache.set(cacheKey, trackInfo);
 
-    if (this.coverCache.size > 100) {
-      const firstKey = this.coverCache.keys().next().value;
+    if (this.trackInfoCache.size > 100) {
+      const firstKey = this.trackInfoCache.keys().next().value;
       if (firstKey) {
-        this.coverCache.delete(firstKey);
+        this.trackInfoCache.delete(firstKey);
       }
+    }
+  }
+
+  private async fetchServerTiming(
+    title: string,
+    artist: string
+  ): Promise<{ startedAt?: number; durationSec?: number } | null> {
+    try {
+      const url = Config.WEBE_METADATA_URL;
+      if (!url) {
+        return null;
+      }
+      const response = await fetch(url, { cache: 'no-store' });
+      if (response && response.ok === false) {
+        return null;
+      }
+      const data = (await response.json()) as {
+        title?: unknown;
+        artist?: unknown;
+        startedAt?: unknown;
+        durationSec?: unknown;
+        serverNow?: unknown;
+      };
+      const remoteTitle =
+        typeof data?.title === 'string' ? data.title.trim().toLowerCase() : '';
+      const remoteArtist =
+        typeof data?.artist === 'string' ? data.artist.trim().toLowerCase() : '';
+      if (!remoteTitle || remoteTitle !== title.trim().toLowerCase()) {
+        return null;
+      }
+      if (artist.trim() && remoteArtist && remoteArtist !== artist.trim().toLowerCase()) {
+        return null;
+      }
+
+      const rawStartedAt =
+        typeof data.startedAt === 'number' && Number.isFinite(data.startedAt) && data.startedAt > 0
+          ? data.startedAt
+          : undefined;
+      const rawDurationSec =
+        typeof data.durationSec === 'number' && Number.isFinite(data.durationSec) && data.durationSec > 0
+          ? Math.round(data.durationSec)
+          : undefined;
+
+      if (!rawStartedAt) {
+        return rawDurationSec ? { durationSec: rawDurationSec } : null;
+      }
+
+      const now = Date.now();
+      const clockOffsetMs =
+        typeof data.serverNow === 'number' && Number.isFinite(data.serverNow) && data.serverNow > 0
+          ? now - data.serverNow
+          : 0;
+      const streamBufferDelayMs = Platform?.OS === 'ios' ? 18000 : 3000;
+      const adjustedStartedAt = Math.min(
+        now,
+        Math.round(rawStartedAt + clockOffsetMs + streamBufferDelayMs)
+      );
+
+      return {
+        startedAt: adjustedStartedAt > 0 ? adjustedStartedAt : undefined,
+        ...(rawDurationSec ? { durationSec: rawDurationSec } : {}),
+      };
+    } catch (error) {
+      if (__DEV__) console.log('Metadata server timing fetch error:', error);
+      return null;
     }
   }
 
@@ -115,44 +190,69 @@ class IcecastMetadataService {
   }
 
   /**
-   * Process ICY metadata and enrich with cover art
+   * Process ICY metadata and enrich with cover art and timing
    */
-  async processIcyMetadata(rawTitle: string, listeners = 0): Promise<SongMetadata> {
+  async processIcyMetadata(
+    rawTitle: string,
+    listeners = 0,
+    options?: { fromNativeTimedMetadata?: boolean }
+  ): Promise<SongMetadata> {
     const parsed = this.parseIcyTitle(rawTitle);
 
     // Create cache key
     const cacheKey = `${parsed.title}-${parsed.artist}`.toLowerCase();
+    const isFreshTrack = rawTitle !== this.lastRawTitle;
+    let trackInfo = this.trackInfoCache.get(cacheKey);
+    const shouldFetchServerTiming = !options?.fromNativeTimedMetadata && isFreshTrack;
 
-    // Check cache first
-    let coverUrl = this.coverCache.get(cacheKey);
+    const [fetchedInfo, serverTiming] = await Promise.all([
+      trackInfo === undefined
+        ? this.fetchTrackInfo(parsed.artist || '', parsed.title || '', parsed.album || '')
+        : Promise.resolve(null),
+      shouldFetchServerTiming
+        ? this.fetchServerTiming(parsed.title || '', parsed.artist || '')
+        : Promise.resolve(null),
+    ]);
 
-    // Fetch cover if not cached
-    if (coverUrl === undefined) {
-      coverUrl = await this.fetchCoverArt(
-        parsed.artist || '',
-        parsed.title || '',
-        parsed.album || ''
-      );
-
-      // Cache the result (even if null)
-      this.coverCache.set(cacheKey, coverUrl);
+    if (trackInfo === undefined && fetchedInfo) {
+      trackInfo = fetchedInfo;
+      this.trackInfoCache.set(cacheKey, trackInfo);
 
       // Limit cache size
-      if (this.coverCache.size > 100) {
-        const firstKey = this.coverCache.keys().next().value;
+      if (this.trackInfoCache.size > 100) {
+        const firstKey = this.trackInfoCache.keys().next().value;
         if (firstKey) {
-          this.coverCache.delete(firstKey);
+          this.trackInfoCache.delete(firstKey);
         }
       }
     }
+
+    const resolvedDurationSec = serverTiming?.durationSec ?? trackInfo?.durationSec ?? undefined;
+    let resolvedStartedAt: number | undefined;
+    if (options?.fromNativeTimedMetadata) {
+      resolvedStartedAt = resolvedDurationSec ? Date.now() : undefined;
+    } else if (serverTiming?.startedAt && resolvedDurationSec) {
+      resolvedStartedAt = serverTiming.startedAt;
+    } else if (!isFreshTrack && this.lastMetadata?.startedAt && this.lastMetadata?.durationSec) {
+      resolvedStartedAt = this.lastMetadata.startedAt;
+    }
+
+    const hasValidTiming =
+      typeof resolvedStartedAt === 'number' &&
+      resolvedStartedAt > 0 &&
+      typeof resolvedDurationSec === 'number' &&
+      resolvedDurationSec > 0;
 
     const metadata: SongMetadata = {
       title: parsed.title || '',
       artist: parsed.artist || '',
       album: parsed.album || '',
       year: parsed.year || '',
-      coverUrl: coverUrl || DEFAULT_COVER_URL,
+      coverUrl: trackInfo?.coverUrl || DEFAULT_COVER_URL,
       listeners,
+      ...(hasValidTiming
+        ? { startedAt: resolvedStartedAt, durationSec: resolvedDurationSec }
+        : {}),
     };
 
     this.lastRawTitle = rawTitle;
@@ -315,42 +415,43 @@ class IcecastMetadataService {
   }
 
   /**
-   * Fetch cover art from various sources with three-tier fallback
+   * Fetch cover art and duration from various sources with three-tier fallback
    */
-  private async fetchCoverArt(
+  private async fetchTrackInfo(
     artist: string,
     title: string,
-    album: string
-  ): Promise<string | null> {
+    _album: string
+  ): Promise<TrackInfo> {
     // Try iTunes first (fastest, ~200ms)
-    const iTunesCover = await this.fetchITunesCover(artist, title);
-    if (iTunesCover) {
+    const iTunesInfo = await this.fetchITunesTrackInfo(artist, title);
+    if (iTunesInfo.coverUrl) {
       if (__DEV__) console.log('Cover found via iTunes API');
-      return iTunesCover;
+      return iTunesInfo;
     }
 
     // Try MusicBrainz second (slower, ~800ms)
-    const musicBrainzCover = await this.fetchMusicBrainzCover(artist, title);
-    if (musicBrainzCover) {
+    const mbInfo = await this.fetchMusicBrainzTrackInfo(artist, title);
+    const durationSec = iTunesInfo.durationSec ?? mbInfo.durationSec;
+    if (mbInfo.coverUrl) {
       if (__DEV__) console.log('Cover found via MusicBrainz API');
-      return musicBrainzCover;
+      return { coverUrl: mbInfo.coverUrl, durationSec };
     }
 
     // Try Discogs as final fallback (slowest, ~1000ms, requires auth)
     const discogsCover = await this.fetchDiscogsCover(artist, title);
     if (discogsCover) {
       if (__DEV__) console.log('Cover found via Discogs API');
-      return discogsCover;
+      return { coverUrl: discogsCover, durationSec };
     }
 
     if (__DEV__) console.log('No cover found for:', artist, '-', title);
-    return null;
+    return { coverUrl: null, durationSec };
   }
 
   /**
-   * Fetch cover from iTunes API
+   * Fetch cover and duration from iTunes API
    */
-  private async fetchITunesCover(artist: string, title: string): Promise<string | null> {
+  private async fetchITunesTrackInfo(artist: string, title: string): Promise<TrackInfo> {
     try {
       const query = `${title} ${artist}`.trim();
       const url = `${CoverArtAPIs.ITUNES_SEARCH}?term=${encodeURIComponent(query)}&media=music&limit=1`;
@@ -359,22 +460,26 @@ class IcecastMetadataService {
       const data = await response.json();
 
       if (data.results && data.results.length > 0) {
-        const artworkUrl = data.results[0].artworkUrl100;
-        if (artworkUrl) {
-          // Get higher resolution (600x600)
-          return artworkUrl.replace('100x100', '600x600');
-        }
+        const first = data.results[0];
+        const coverUrl = first.artworkUrl100
+          ? String(first.artworkUrl100).replace('100x100', '600x600')
+          : null;
+        const durationSec =
+          typeof first.trackTimeMillis === 'number' && first.trackTimeMillis > 0
+            ? Math.round(first.trackTimeMillis / 1000)
+            : null;
+        return { coverUrl, durationSec };
       }
     } catch (error) {
       if (__DEV__) console.log('iTunes API error:', error);
     }
-    return null;
+    return { coverUrl: null, durationSec: null };
   }
 
   /**
-   * Fetch cover from MusicBrainz/Cover Art Archive
+   * Fetch cover and duration from MusicBrainz/Cover Art Archive
    */
-  private async fetchMusicBrainzCover(artist: string, title: string): Promise<string | null> {
+  private async fetchMusicBrainzTrackInfo(artist: string, title: string): Promise<TrackInfo> {
     try {
       // Search for recording
       const searchUrl = `${CoverArtAPIs.MUSICBRAINZ_SEARCH}?query=artist:"${encodeURIComponent(artist)}" AND recording:"${encodeURIComponent(title)}"&fmt=json&limit=1`;
@@ -389,23 +494,29 @@ class IcecastMetadataService {
 
       if (data.recordings && data.recordings.length > 0) {
         const recording = data.recordings[0];
+        const durationSec =
+          typeof recording.length === 'number' && recording.length > 0
+            ? Math.round(recording.length / 1000)
+            : null;
         const releaseId = recording.releases?.[0]?.id;
+        let coverUrl: string | null = null;
 
         if (releaseId) {
           // Try to get cover art
-          const coverUrl = `${CoverArtAPIs.COVERART_ARCHIVE}/${releaseId}/front-500`;
+          const candidateUrl = `${CoverArtAPIs.COVERART_ARCHIVE}/${releaseId}/front-500`;
 
           // Check if cover exists
-          const coverResponse = await fetch(coverUrl, { method: 'HEAD' });
+          const coverResponse = await fetch(candidateUrl, { method: 'HEAD' });
           if (coverResponse.ok) {
-            return coverUrl;
+            coverUrl = candidateUrl;
           }
         }
+        return { coverUrl, durationSec };
       }
     } catch (error) {
       if (__DEV__) console.log('MusicBrainz API error:', error);
     }
-    return null;
+    return { coverUrl: null, durationSec: null };
   }
 
   /**
@@ -496,7 +607,7 @@ class IcecastMetadataService {
    * Clear cache and reset polling state
    */
   clearCache() {
-    this.coverCache.clear();
+    this.trackInfoCache.clear();
     this.lastMetadata = null;
     this.lastRawTitle = null;
     this.lastFetchAt = 0;

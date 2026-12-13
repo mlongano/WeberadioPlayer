@@ -1,16 +1,7 @@
 // hooks/useSongMetadata.ts
 import { useEffect, useState } from 'react';
 import { useColorScheme, AppState } from 'react-native';
-import { icecastMetadataService, SongMetadata as IcecastMetadata } from '../../src/services/IcecastMetadataService';
-
-interface SongMetadata {
-  title: string;
-  artist: string;
-  album?: string;
-  year?: string;
-  coverUrl?: string;
-  listeners?: number;
-}
+import { icecastMetadataService, SongMetadata } from '../../src/services/IcecastMetadataService';
 
 export default function useSongMetadata() {
   const defaultCoverLight = "https://webe.radio/images/logo-light.png";
@@ -34,7 +25,7 @@ export default function useSongMetadata() {
   // Get current song metadata from ICY metadata enriched by IcecastMetadataService
   useEffect(() => {
     // Listen to enriched ICY metadata from IcecastMetadataService
-    const handleEnrichedMetadata = (metadata: IcecastMetadata) => {
+    const handleEnrichedMetadata = (metadata: SongMetadata) => {
       setSongMetadata(metadata);
       setCover(metadata.coverUrl || defaultCover);
     };

@@ -13,6 +13,8 @@ export const Config = {
     process.env.EXPO_PUBLIC_WEBE_HLS_STREAM_URL || 'https://stream.webe.radio/hls/live.m3u8',
   WEBE_STATUS_URL:
     process.env.EXPO_PUBLIC_WEBE_STATUS_URL || 'https://stream.webe.radio/status-json.xsl',
+  WEBE_METADATA_URL:
+    process.env.EXPO_PUBLIC_WEBE_METADATA_URL || 'https://metadata.webe.radio',
 };
 
 /**

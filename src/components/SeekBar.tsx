@@ -7,6 +7,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import { MD3Theme } from 'react-native-paper';
+import { formatDuration } from '../utils/helpers';
 
 function pad(n: string, width: number, z = '0') {
   n = n + '';
@@ -24,6 +25,7 @@ interface Props {
   onSeek: (value: number) => void;
   onSlidingStart: () => void;
   theme: MD3Theme;
+  showTotalDuration?: boolean;
 }
 
 const baseStyles = StyleSheet.create({
@@ -51,29 +53,39 @@ const SeekBar = ({
   onSeek,
   onSlidingStart,
   theme,
+  showTotalDuration = false,
 }: Props) => {
-  const elapsed = minutesAndSeconds(currentPosition);
-  const remaining = minutesAndSeconds(trackLength - currentPosition);
+  const safePosition = Number.isFinite(currentPosition) && currentPosition >= 0 ? currentPosition : 0;
+  const safeLength = Number.isFinite(trackLength) && trackLength >= 0 ? trackLength : 0;
+  const elapsed = minutesAndSeconds(safePosition);
+  const remaining = minutesAndSeconds(Math.max(0, safeLength - safePosition));
   const styles = {
     ...baseStyles,
     text: { ...baseStyles.text, color: theme.colors.onBackground },
   };
+  const rightLabel = showTotalDuration
+    ? (safeLength > 0 ? formatDuration(safeLength) : '')
+    : (safeLength > 1 ? '-' + remaining[0] + ':' + remaining[1] : '');
+  const rightA11y = showTotalDuration
+    ? (safeLength > 0 ? `Durata totale ${formatDuration(safeLength)}` : '')
+    : (safeLength > 1 ? `Tempo rimanente ${remaining[0]} minuti ${remaining[1]} secondi` : '');
+
   return (
     <View style={styles.container}>
       <View style={{ flexDirection: 'row' }}>
         <Text style={styles.text} accessibilityLabel={`Tempo trascorso ${elapsed[0]} minuti ${elapsed[1]} secondi`}>
-          {elapsed[0] + ":" + elapsed[1]}
+          {showTotalDuration ? formatDuration(safePosition) : elapsed[0] + ':' + elapsed[1]}
         </Text>
         <View style={{ flex: 1 }} />
-        <Text style={[styles.text, { width: 40 }]} accessibilityLabel={trackLength > 1 ? `Tempo rimanente ${remaining[0]} minuti ${remaining[1]} secondi` : ''}>
-          {trackLength > 1 && "-" + remaining[0] + ":" + remaining[1]}
+        <Text style={[styles.text, showTotalDuration ? null : { width: 40 }]} accessibilityLabel={rightA11y}>
+          {rightLabel}
         </Text>
       </View>
       <Slider
-        maximumValue={Math.max(trackLength, 1, currentPosition + 1)}
+        maximumValue={Math.max(safeLength, 1, safePosition + 1)}
         onSlidingStart={onSlidingStart}
         onSlidingComplete={onSeek}
-        value={currentPosition}
+        value={safePosition}
         style={styles.slider}
         minimumTrackTintColor={theme.colors.primary}
         maximumTrackTintColor={theme.colors.surfaceVariant}

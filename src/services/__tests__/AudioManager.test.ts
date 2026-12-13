@@ -825,4 +825,80 @@ describe('AudioManager', () => {
     expect(engine.stop).toHaveBeenCalledWith(false);
     expect(manager.getSnapshot().isPlaying).toBe(false);
   });
+
+  it('triggers stall recovery when radio stays isPlaying=true with isBuffering=true or frozen currentTime, using cache-busted URL', async () => {
+    const { engine, emitStatus } = createMockEngine();
+    const { service } = createMockMetadataService();
+    const manager = new AudioManager(engine, service, {
+      debounceMs: 0,
+      reconnectBaseDelayMs: 2000,
+      maxReconnectAttempts: 3,
+      stallTimeoutMs: 12000,
+    });
+
+    await manager.playRadio(radioSource);
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 5,
+      duration: 0,
+      didJustFinish: false,
+    });
+
+    // Case A: player still reports isPlaying: true while isBuffering: true for 12s
+    emitStatus({
+      isPlaying: true,
+      isBuffering: true,
+      isLoaded: true,
+      currentTime: 5,
+      duration: 0,
+      didJustFinish: false,
+    });
+    await jest.advanceTimersByTimeAsync(12000);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(engine.loadAndPlay).toHaveBeenCalledTimes(2);
+    expect(engine.loadAndPlay.mock.calls[1][0].url).toMatch(/^https:\/\/stream\.webe\.radio\/live\?_r=\d+$/);
+
+    // Recover playback with advancing currentTime
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 10,
+      duration: 0,
+      didJustFinish: false,
+    });
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 10.5,
+      duration: 0,
+      didJustFinish: false,
+    });
+
+    // Case B: player reports isPlaying: true & isBuffering: false, but currentTime stays frozen at 10.5
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 10.5,
+      duration: 0,
+      didJustFinish: false,
+    });
+    await jest.advanceTimersByTimeAsync(6000);
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 10.5,
+      duration: 0,
+      didJustFinish: false,
+    });
+    await jest.advanceTimersByTimeAsync(6000);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(engine.loadAndPlay).toHaveBeenCalledTimes(3);
+    expect(engine.loadAndPlay.mock.calls[2][0].url).toMatch(/^https:\/\/stream\.webe\.radio\/live\?_r=\d+$/);
+  });
 });

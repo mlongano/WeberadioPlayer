@@ -22,8 +22,6 @@ async function fetchEpisodeSchools(strapiPublicUrl, slug, fetchImpl, logger) {
     `?filters[slug][$eq]=${encodeURIComponent(slug)}` +
     `&populate[schools][fields][0]=slug` +
     `&populate[schools][fields][1]=short_name` +
-    `&populate[podcast][populate][schools][fields][0]=slug` +
-    `&populate[podcast][populate][schools][fields][1]=short_name` +
     `&_nc=${Date.now()}`;
 
   try {
@@ -38,7 +36,6 @@ async function fetchEpisodeSchools(strapiPublicUrl, slug, fetchImpl, logger) {
     const slugSet = new Set();
     const labels = [];
     collectSchools(item.schools, slugSet, labels);
-    collectSchools(item.podcast?.schools, slugSet, labels);
     return {
       slugs: Array.from(slugSet),
       labels,
@@ -87,7 +84,6 @@ export async function resolveStrapiWebhookNotification(
     const slugSet = new Set();
     const labels = [];
     collectSchools(entry.schools, slugSet, labels);
-    collectSchools(entry.podcast?.schools, slugSet, labels);
 
     if (slugSet.size === 0 && slug) {
       const enriched = await fetchEpisodeSchools(strapiPublicUrl, slug, fetchImpl, logger);

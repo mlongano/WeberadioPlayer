@@ -109,8 +109,8 @@ describe('stripMarkdown', () => {
     expect(stripMarkdown(undefined)).toBe('');
   });
 
-  it('strips headings, links, formatting, bullets, and collapses whitespace', () => {
-    const md = `# Titolo\n\n**Grassetto** e *corsivo* con [un link](https://webe.radio) e \`codice\`.\n\n- Primo punto\n> Citazione`;
+  it('strips headings, links, formatting, bullets, HTML tags, and collapses whitespace', () => {
+    const md = `# Titolo\n\n<video controls><source src="/uploads/clip.mp4"></video>\n\n**Grassetto** e *corsivo* con [un link](https://webe.radio) e \`codice\`.\n\n- Primo punto\n> Citazione`;
     expect(stripMarkdown(md)).toBe('Titolo Grassetto e corsivo con un link e codice. Primo punto Citazione');
   });
 });

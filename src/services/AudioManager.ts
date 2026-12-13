@@ -73,6 +73,14 @@ function isRadioSource(source: AudioSource | null): boolean {
   return Boolean(source && (source.type === 'radio' || source.isLiveStream));
 }
 
+function appendCacheBuster(url: string, nonce: number): string {
+  const stripped = url.replace(/([?&])_r=\d+(&|$)/, (_m, sep, trailing) =>
+    trailing === '&' ? sep : ''
+  );
+  const separator = stripped.includes('?') ? '&' : '?';
+  return `${stripped}${separator}_r=${nonce}`;
+}
+
 function resolveRadioArtwork(
   metaCoverUrl?: string,
   fallbackArtwork?: string
@@ -136,6 +144,7 @@ export class AudioManager {
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private stallTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastRadioStatusTime = 0;
   private radioFallbackArtwork: string | undefined = undefined;
 
   constructor(
@@ -200,6 +209,7 @@ export class AudioManager {
 
     if (isRadioSource(this.state.currentSource)) {
       this.pendingInitialSeek = null;
+      this.lastRadioStatusTime = 0;
       this.metadataService.setNativeSyncMode?.(false);
       this.metadataService.stopPolling();
       this.loadedSourceId = null;
@@ -359,6 +369,8 @@ export class AudioManager {
       return;
     }
 
+    this.lastRadioStatusTime = 0;
+
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       this.clearReconnectTimers();
       this.clearPendingPlay();
@@ -393,6 +405,7 @@ export class AudioManager {
 
   private async attemptRadioReconnect(): Promise<void> {
     this.reconnectTimer = null;
+    this.lastRadioStatusTime = 0;
     const source = this.state.currentSource;
     if (!this.state.isPlaying || !source || !isRadioSource(source)) {
       return;
@@ -406,8 +419,12 @@ export class AudioManager {
 
     try {
       const engine = this.getEngine();
+      const reconnectSource: AudioSource = {
+        ...source,
+        url: appendCacheBuster(source.url, Date.now()),
+      };
       await engine.loadAndPlay(
-        source,
+        reconnectSource,
         lockScreenMeta,
         { showSeekForward: false, showSeekBackward: false },
         this.state.volume
@@ -468,6 +485,7 @@ export class AudioManager {
     this.pendingInitialSeek = null;
     this.lastPersistedUrl = null;
     this.lastPersistedTime = 0;
+    this.lastRadioStatusTime = 0;
     this.clearReconnectTimers();
     this.reconnectAttempts = 0;
 
@@ -611,6 +629,7 @@ export class AudioManager {
 
     if (isRadio) {
       this.pendingInitialSeek = null;
+      this.lastRadioStatusTime = 0;
       this.metadataService.setNativeSyncMode?.(false);
       this.metadataService.stopPolling();
       this.loadedSourceId = null;
@@ -734,11 +753,24 @@ export class AudioManager {
       return;
     }
 
+    const radioTimeFrozen =
+      isRadio &&
+      this.state.isPlaying &&
+      status.isPlaying &&
+      !status.isBuffering &&
+      Number.isFinite(status.currentTime) &&
+      status.currentTime > 0 &&
+      this.lastRadioStatusTime > 0 &&
+      Math.abs(status.currentTime - this.lastRadioStatusTime) < 0.05;
+
     if (status.isPlaying) {
       this.clearPendingPlay();
-      if (!status.isBuffering) {
+      if (!status.isBuffering && !radioTimeFrozen) {
         this.reconnectAttempts = 0;
         this.clearReconnectTimers();
+        if (isRadio && Number.isFinite(status.currentTime) && status.currentTime > 0) {
+          this.lastRadioStatusTime = status.currentTime;
+        }
       }
       if (isRadio) {
         this.metadataService.pollIfStale?.(10000);
@@ -798,11 +830,13 @@ export class AudioManager {
     }
 
     const isRadioRecovering =
-      isRadio && this.state.isPlaying && (status.isBuffering || this.reconnectTimer !== null);
+      isRadio &&
+      this.state.isPlaying &&
+      (status.isBuffering || this.reconnectTimer !== null || radioTimeFrozen);
     const nextIsPlaying = this.pendingPlay || isRadioRecovering ? true : status.isPlaying;
 
     if (isRadio && nextIsPlaying) {
-      if (status.isBuffering && !status.isPlaying) {
+      if (status.isBuffering || radioTimeFrozen) {
         this.startStallWatchdog();
       } else {
         this.clearStallTimer();
@@ -811,6 +845,7 @@ export class AudioManager {
 
     if (isRadio && !nextIsPlaying) {
       this.clearReconnectTimers();
+      this.lastRadioStatusTime = 0;
       this.reconnectAttempts = 0;
     }
 

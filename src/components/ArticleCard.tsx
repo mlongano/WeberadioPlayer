@@ -1,40 +1,140 @@
 import React, { useMemo } from 'react';
-import { Text, useTheme, Card } from 'react-native-paper';
-import Markdown from 'react-native-markdown-display';
-import { Config } from '@/src/utils/config';
-import { DEFAULT_EPISODE_COVER_URL, resolveStrapiMediaUrl } from '@/src/api/fetch';
+import { StyleSheet, View } from 'react-native';
+import { Button, Card, Text, useTheme } from 'react-native-paper';
 import { PostQuery } from '@/src/api/types';
+import {
+  formatPostDate,
+  getArticlePreview,
+  resolvePostImageUrl,
+} from '@/src/utils/articleHelpers';
 
-const ArticleCard: React.FC<{ post: PostQuery }> = ({ post }) => {
-  const hash = post.image?.hash;
-  const ext = post.image?.ext;
-  const image =
-    hash && ext
-      ? `${Config.STRAPI_URL_BASE}/uploads/small_${hash}${ext}`
-      : (resolveStrapiMediaUrl(post.image?.url) ?? DEFAULT_EPISODE_COVER_URL);
+type ArticleCardProps = {
+  post: PostQuery;
+  onPress: (post: PostQuery) => void;
+};
+
+const ArticleCard: React.FC<ArticleCardProps> = ({ post, onPress }) => {
   const theme = useTheme();
+  const title = post.title?.trim() || 'Articolo';
+  const imageUrl = resolvePostImageUrl(post, false);
+  const dateLabel = formatPostDate(post.date);
+  const previewText = getArticlePreview(post);
+  const visibleTags = useMemo(
+    () => (post.tags ?? []).filter((tag) => Boolean(tag?.name?.trim())).slice(0, 3),
+    [post.tags],
+  );
 
-  const markdownStyle = useMemo(() => ({
-    body: {
-      backgroundColor: 'transparent',
-      color: theme.colors.onSurface,
-      fontSize: 14,
-    },
-  }), [theme.colors.onSurface]);
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        card: {
+          overflow: 'hidden',
+        },
+        cover: {
+          backgroundColor: theme.colors.surfaceVariant,
+        },
+        content: {
+          paddingTop: 14,
+        },
+        date: {
+          color: theme.colors.onSurfaceVariant,
+          marginBottom: 4,
+        },
+        title: {
+          fontWeight: '700',
+          color: theme.colors.onSurface,
+        },
+        preview: {
+          marginTop: 8,
+          color: theme.colors.onSurfaceVariant,
+          lineHeight: 20,
+        },
+        tagsRow: {
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          gap: 6,
+          marginTop: 12,
+        },
+        tagPill: {
+          backgroundColor: theme.colors.secondaryContainer,
+          borderRadius: 999,
+          paddingHorizontal: 10,
+          paddingVertical: 3,
+        },
+        tagText: {
+          color: theme.colors.onSecondaryContainer,
+          fontSize: 11,
+          fontWeight: '600',
+        },
+        actions: {
+          paddingHorizontal: 12,
+          paddingBottom: 12,
+          paddingTop: 4,
+        },
+        readButtonContent: {
+          flexDirection: 'row-reverse',
+        },
+      }),
+    [theme],
+  );
 
   return (
-    <Card key={post.slug} accessible={true} accessibilityLabel={`Articolo: ${post.title}`}>
+    <Card
+      style={styles.card}
+      onPress={() => onPress(post)}
+      accessible={true}
+      accessibilityRole="button"
+      accessibilityLabel={`Articolo: ${title}`}
+    >
       <Card.Cover
-        source={{ uri: image }}
-        style={{ backgroundColor: theme.colors.surfaceVariant }}
-        accessibilityLabel={`Immagine per ${post.title}`}
+        source={{ uri: imageUrl }}
+        style={styles.cover}
+        accessibilityLabel={`Immagine per ${title}`}
       />
-      <Card.Content>
-        <Text variant="headlineSmall">{post.title}</Text>
-        <Markdown style={markdownStyle}>
-          {post.article}
-        </Markdown>
+      <Card.Content style={styles.content}>
+        {dateLabel ? (
+          <Text variant="labelMedium" style={styles.date}>
+            {dateLabel}
+          </Text>
+        ) : null}
+        <Text variant="titleLarge" style={styles.title} numberOfLines={3}>
+          {title}
+        </Text>
+        {previewText ? (
+          <Text
+            variant="bodyMedium"
+            numberOfLines={3}
+            ellipsizeMode="tail"
+            style={styles.preview}
+          >
+            {previewText}
+          </Text>
+        ) : null}
+        {visibleTags.length > 0 ? (
+          <View style={styles.tagsRow}>
+            {visibleTags.map((tag) => (
+              <View key={tag.id ?? tag.name} style={styles.tagPill}>
+                <Text style={styles.tagText}>#{tag.name.trim()}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
       </Card.Content>
+      <Card.Actions style={styles.actions}>
+        <Button
+          mode="contained-tonal"
+          icon="arrow-right"
+          contentStyle={styles.readButtonContent}
+          compact
+          onPress={(e) => {
+            e?.stopPropagation?.();
+            onPress(post);
+          }}
+          accessibilityLabel={`Leggi articolo ${title}`}
+        >
+          Leggi articolo
+        </Button>
+      </Card.Actions>
     </Card>
   );
 };

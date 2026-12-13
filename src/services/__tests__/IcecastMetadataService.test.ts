@@ -445,4 +445,117 @@ describe('fetchNowPlaying', () => {
       icecastMetadataService.removeListener(listener);
     }
   });
+
+  it('merges startedAt and durationSec from metadata server with clock-skew compensation', async () => {
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(2_000_000_000);
+    global.fetch = jest.fn((url: string) => {
+      if (url.includes('status-json.xsl')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              icestats: {
+                source: {
+                  title: 'Prelude - Stefano Bollani - 2020 - Piano Variations',
+                  listeners: 3,
+                },
+              },
+            }),
+        });
+      }
+      if (url.includes('metadata.webe.radio')) {
+        // Server clock is 5000ms ahead; song started 30_000ms ago on server clock
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              title: 'Prelude',
+              artist: 'Stefano Bollani',
+              startedAt: 2_000_005_000 - 30_000,
+              serverNow: 2_000_005_000,
+              durationSec: 102,
+            }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            results: [{ artworkUrl100: 'https://is1-ssl.mzstatic.com/art1/100x100bb.jpg' }],
+          }),
+      });
+    }) as unknown as jest.Mock;
+
+    try {
+      const result = await icecastMetadataService.fetchNowPlaying();
+      // iOS default test Platform.OS adjusts +18000ms stream buffer latency -> 30s - 18s = 12s elapsed
+      expect(result?.durationSec).toBe(102);
+      expect(result?.startedAt).toBe(2_000_000_000 - 12_000);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('applies pre-warmed iTunes trackTimeMillis and local startedAt on handleNativeTimedMetadata with zero extra fetches', async () => {
+    let statusRawTitle = 'Initial Track - Artist One - 2020 - Album One';
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(3_000_000_000);
+
+    const fetchMock = jest.fn((url: string) => {
+      if (url.includes('status-json.xsl')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              icestats: { source: { title: statusRawTitle, listeners: 2 } },
+            }),
+        });
+      }
+      if (url.includes('Artist%20Two') || url.includes('Artist+Two')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              results: [
+                {
+                  artworkUrl100: 'https://is1-ssl.mzstatic.com/art2/100x100bb.jpg',
+                  trackTimeMillis: 245400,
+                },
+              ],
+            }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ results: [] }) });
+    });
+    global.fetch = fetchMock as unknown as jest.Mock;
+
+    try {
+      icecastMetadataService.setNativeSyncMode(true);
+      await icecastMetadataService.fetchNowPlaying();
+      await icecastMetadataService.handleNativeTimedMetadata(statusRawTitle);
+
+      // Server advances early to Track Two -> pre-warms artwork + durationSec (245s)
+      statusRawTitle = 'Track Two - Artist Two - 2024 - Album Two';
+      await icecastMetadataService.fetchNowPlaying();
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+
+      const callsBeforeNative = fetchMock.mock.calls.length;
+      nowSpy.mockReturnValue(3_000_015_000);
+      const nextMeta = await icecastMetadataService.handleNativeTimedMetadata(statusRawTitle);
+
+      expect(fetchMock.mock.calls.length).toBe(callsBeforeNative);
+      expect(nextMeta).toEqual({
+        title: 'Track Two',
+        artist: 'Artist Two',
+        album: 'Album Two',
+        year: '2024',
+        coverUrl: 'https://is1-ssl.mzstatic.com/art2/600x600bb.jpg',
+        listeners: 2,
+        startedAt: 3_000_015_000,
+        durationSec: 245,
+      });
+    } finally {
+      nowSpy.mockRestore();
+      icecastMetadataService.setNativeSyncMode(false);
+    }
+  });
 });

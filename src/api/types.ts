@@ -137,6 +137,7 @@ export type PostQuery = {
   slug: string;
   subtitle: string;
   date: string;
+  tags?: TagQuery[];
   image: ImageQuery | null;
 };
 

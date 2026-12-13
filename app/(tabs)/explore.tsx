@@ -30,6 +30,12 @@ import {
   normalizeEpisodeKey,
 } from '../../src/services/EpisodeStorageService';
 import { formatDuration, stripMarkdown } from '../../src/utils/helpers';
+import {
+  deriveSchoolsFromEpisodes,
+  episodeMatchesSchool,
+  EXPLORE_SEARCH_KEYS,
+  SchoolFilterOption,
+} from '../../src/utils/episodeFilters';
 
 type Episode = {
   title: string;
@@ -40,28 +46,6 @@ type Episode = {
   podcastTitle: string;
   slug: string;
 };
-
-type SchoolFilterOption = {
-  slug: string;
-  short_name: string;
-};
-
-function deriveSchoolsFromEpisodes(list: EpisodeQuery[]): SchoolFilterOption[] {
-  const seen = new Map<string, SchoolFilterOption>();
-  for (const ep of list) {
-    for (const s of ep.schools ?? []) {
-      if (s?.slug && !seen.has(s.slug)) {
-        seen.set(s.slug, { slug: s.slug, short_name: s.short_name || s.name });
-      }
-    }
-    for (const s of ep.podcast?.schools ?? []) {
-      if (s?.slug && !seen.has(s.slug)) {
-        seen.set(s.slug, { slug: s.slug, short_name: s.short_name || s.name });
-      }
-    }
-  }
-  return Array.from(seen.values());
-}
 
 const ExploreScreen: React.FC = () => {
   const [episodes, setEpisodes] = useState<EpisodeQuery[]>([]);
@@ -226,23 +210,7 @@ const ExploreScreen: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const fuseOptions = useMemo(() => ({
     includeScore: true,
-    keys: [
-      'title',
-      'slug',
-      'description',
-      'date',
-      'tags.name',
-      'podcast.tags.name',
-      'podcast.title',
-      'podcast.slug',
-      'podcast.description',
-      'podcast.schools.name',
-      'podcast.schools.short_name',
-      'podcast.schools.slug',
-      'schools.name',
-      'schools.short_name',
-      'schools.slug',
-    ],
+    keys: EXPLORE_SEARCH_KEYS,
     threshold: 0,
     includeMatches: true,
     ignoreLocation: true,
@@ -252,11 +220,7 @@ const ExploreScreen: React.FC = () => {
 
   const filteredEpisodes = useMemo(() => {
     return episodes.filter((ep) => {
-      if (
-        selectedSchoolSlug &&
-        !ep.schools?.some((s) => s.slug === selectedSchoolSlug) &&
-        !ep.podcast?.schools?.some((s) => s.slug === selectedSchoolSlug)
-      ) {
+      if (!episodeMatchesSchool(ep, selectedSchoolSlug)) {
         return false;
       }
       if (showFavoritesOnly) {

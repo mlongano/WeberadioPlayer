@@ -57,6 +57,13 @@ export default function RootLayout() {
         return;
       }
       if (target.type === 'news') {
+        if (target.slug) {
+          router.push({
+            pathname: '/article',
+            params: { slug: target.slug },
+          });
+          return;
+        }
         router.navigate('/(tabs)/news');
         return;
       }
@@ -150,6 +157,10 @@ function RootLayoutNav() {
           <Stack.Screen
             name="episode"
             options={{ title: 'Episodio', presentation: 'modal' }}
+          />
+          <Stack.Screen
+            name="article"
+            options={{ title: 'Articolo', presentation: 'modal' }}
           />
           <Stack.Screen name="+not-found" options={{ title: 'Not Found' }} />
         </Stack>

@@ -162,6 +162,69 @@ test('resolveStrapiWebhookNotification ignores non-publish events and enriches e
   assert.deepEqual(postNotification.data, { type: 'news', slug: 'finale-voci-di-pace' });
 });
 
+test('resolveStrapiWebhookNotification ignores podcast.schools and uses only episode schools', async () => {
+  const inlineResult = await resolveStrapiWebhookNotification({
+    event: 'entry.publish',
+    model: 'episode',
+    entry: {
+      documentId: 'doc-potpourri-1',
+      title: 'Alt-Rock-Café: oltre le urla',
+      slug: 'alt-rock-cafe',
+      publishedAt: '2026-12-10T10:00:00Z',
+      schools: [{ slug: 'maffei', short_name: 'Liceo Maffei' }],
+      podcast: {
+        schools: [
+          { slug: 'maffei', short_name: 'Liceo Maffei' },
+          { slug: 'itt-marconi', short_name: 'ITT Marconi' },
+        ],
+      },
+    },
+  });
+
+  assert.deepEqual(inlineResult.schoolSlugs, ['maffei']);
+  assert.equal(inlineResult.title, 'Nuovo episodio · Liceo Maffei');
+
+  let enrichedUrl = '';
+  const enrichedResult = await resolveStrapiWebhookNotification(
+    {
+      event: 'entry.publish',
+      model: 'episode',
+      entry: {
+        documentId: 'doc-potpourri-2',
+        title: 'Alt-Rock-Café: oltre le urla',
+        slug: 'alt-rock-cafe-2',
+        publishedAt: '2026-12-10T10:05:00Z',
+      },
+    },
+    {
+      strapiPublicUrl: 'https://api.webe.radio',
+      fetchImpl: async (url) => {
+        enrichedUrl = url;
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                schools: [{ slug: 'maffei', short_name: 'Liceo Maffei' }],
+                podcast: {
+                  schools: [
+                    { slug: 'maffei', short_name: 'Liceo Maffei' },
+                    { slug: 'itt-marconi', short_name: 'ITT Marconi' },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      },
+    },
+  );
+
+  assert.doesNotMatch(enrichedUrl, /podcast.*schools/);
+  assert.deepEqual(enrichedResult.schoolSlugs, ['maffei']);
+  assert.equal(enrichedResult.title, 'Nuovo episodio · Liceo Maffei');
+});
+
 test('HTTP server validates auth, registers devices, deduplicates webhooks, handles dry-run, and prunes dead tokens', async () => {
   const db = new PushDatabase(':memory:');
   const sentCalls = [];

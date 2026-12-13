@@ -9,6 +9,8 @@ import TrackDetails from '@/src/components/TrackDetails';
 import Controls from '@/src/components/Controls';
 import VolumeControl from '@/src/components/VolumeControl';
 import Header from '@/src/components/Header';
+import SeekBar from '@/src/components/SeekBar';
+import LiveProgressBar from '@/src/components/LiveProgressBar';
 
 import useSongMetadata from '@/src/hooks/useSongMetadata';
 import { useRadioPlayer } from '@/src/hooks/useRadioPlayer';
@@ -17,6 +19,7 @@ import { audioManager, AudioSource } from '@/src/services/AudioManager';
 import { icecastMetadataService, isDefaultCoverUrl } from '@/src/services/IcecastMetadataService';
 import { fetchHeroConfig, schoolsFetchAllBasic } from '@/src/api/fetch';
 import { HeroConfig, SchoolQuery } from '@/src/api/types';
+import { extractInternalPostSlug } from '@/src/utils/articleHelpers';
 
 export default function App(): React.JSX.Element {
   const theme = useTheme();
@@ -30,9 +33,12 @@ export default function App(): React.JSX.Element {
     isBuffering,
     currentSource,
     volume,
+    currentTime,
+    duration,
     togglePlay,
     setVolume,
-    playRadio
+    playRadio,
+    seekTo,
   } = useRadioPlayer();
 
   useEffect(() => {
@@ -84,11 +90,13 @@ export default function App(): React.JSX.Element {
   }, [schools]);
 
   const announcement = heroConfig?.announcement;
+  const announcementPostSlug = extractInternalPostSlug(announcement?.link_url);
   const announcementUrl = announcement?.link_url
     ? (announcement.link_url.startsWith('http')
         ? announcement.link_url
         : `https://webe.radio${announcement.link_url.startsWith('/') ? '' : '/'}${announcement.link_url}`)
     : null;
+  const announcementActionable = Boolean(announcementPostSlug || announcementUrl);
 
   // We don't auto-play.
 
@@ -218,6 +226,25 @@ export default function App(): React.JSX.Element {
         year={trackYear}
         theme={theme}
       />
+      {isPodcastOrEpisode ? (
+        <SeekBar
+          trackLength={duration}
+          currentPosition={currentTime}
+          onSeek={(time) => {
+            void seekTo(time);
+          }}
+          onSlidingStart={() => {}}
+          theme={theme}
+          showTotalDuration
+        />
+      ) : (
+        <LiveProgressBar
+          startedAt={songMetadata.startedAt}
+          durationSec={songMetadata.durationSec}
+          isPlaying={isPlaying}
+          theme={theme}
+        />
+      )}
       <VolumeControl
         volume={volume}
         setVolume={setVolume}
@@ -241,14 +268,21 @@ export default function App(): React.JSX.Element {
       {announcement?.active && announcement.title ? (
         <TouchableOpacity
           style={styles.announcementCard}
-          activeOpacity={announcementUrl ? 0.75 : 1}
-          disabled={!announcementUrl}
+          activeOpacity={announcementActionable ? 0.75 : 1}
+          disabled={!announcementActionable}
           onPress={() => {
+            if (announcementPostSlug) {
+              router.push({
+                pathname: '/article',
+                params: { slug: announcementPostSlug },
+              });
+              return;
+            }
             if (announcementUrl) {
               Linking.openURL(announcementUrl);
             }
           }}
-          accessibilityRole={announcementUrl ? 'link' : 'text'}
+          accessibilityRole={announcementPostSlug ? 'button' : announcementUrl ? 'link' : 'text'}
           accessibilityLabel={`${announcement.eyebrow ?? ''} ${announcement.title}`}
         >
           <View style={styles.announcementContent}>
@@ -261,7 +295,7 @@ export default function App(): React.JSX.Element {
               {announcement.title}
             </Text>
           </View>
-          {announcementUrl ? (
+          {announcementActionable ? (
             <Text style={styles.announcementArrow}>→</Text>
           ) : null}
         </TouchableOpacity>
