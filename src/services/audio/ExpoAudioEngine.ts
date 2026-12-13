@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import {
   AudioMetadata,
   AudioPlayer,
@@ -38,6 +39,7 @@ export class ExpoAudioEngine implements AudioEngine {
   private initPromise: Promise<void> | null = null;
   private currentVolume = 0.5;
   private isLockScreenActive = false;
+  private lockScreenSyncedForPlaying = false;
   private lastMetadata: AudioLockScreenMetadata | null = null;
   private lastControls: AudioLockScreenControls | undefined = undefined;
 
@@ -83,6 +85,23 @@ export class ExpoAudioEngine implements AudioEngine {
             duration,
             didJustFinish: Boolean(status.didJustFinish),
           };
+          if (
+            Platform.OS === 'android' &&
+            this.isLockScreenActive &&
+            !this.lockScreenSyncedForPlaying &&
+            mapped.isPlaying &&
+            !mapped.isBuffering &&
+            this.lastMetadata
+          ) {
+            // Re-sync lock-screen session once ExoPlayer reaches PLAYING so Android's
+            // media notification switches from the buffering "Connecting" state to Pause.
+            this.lockScreenSyncedForPlaying = true;
+            player.setActiveForLockScreen(
+              true,
+              toExpoMetadata(this.lastMetadata),
+              this.lastControls
+            );
+          }
           this.statusListeners.forEach((listener) => listener(mapped));
         }
       );
@@ -114,6 +133,7 @@ export class ExpoAudioEngine implements AudioEngine {
       name: source.title,
     });
     player.volume = this.currentVolume;
+    this.lockScreenSyncedForPlaying = false;
     player.setActiveForLockScreen(true, toExpoMetadata(metadata), controls);
     this.isLockScreenActive = true;
     player.play();
@@ -131,6 +151,7 @@ export class ExpoAudioEngine implements AudioEngine {
     if (metadata) this.lastMetadata = metadata;
     if (controls) this.lastControls = controls;
 
+    this.lockScreenSyncedForPlaying = false;
     if (!this.isLockScreenActive && nextMetadata) {
       player.setActiveForLockScreen(true, toExpoMetadata(nextMetadata), nextControls);
       this.isLockScreenActive = true;
@@ -155,6 +176,7 @@ export class ExpoAudioEngine implements AudioEngine {
       this.player.setActiveForLockScreen(false);
       this.isLockScreenActive = false;
     }
+    this.lockScreenSyncedForPlaying = false;
   }
 
   async seekTo(seconds: number): Promise<void> {
@@ -191,6 +213,7 @@ export class ExpoAudioEngine implements AudioEngine {
         this.player.setActiveForLockScreen(false);
         this.isLockScreenActive = false;
       }
+      this.lockScreenSyncedForPlaying = false;
       this.player.remove();
       this.player = null;
     }

@@ -38,6 +38,7 @@ export interface MetadataServiceAdapter {
   removeListener(callback: (metadata: SongMetadata) => void): void;
   startPolling(intervalMs?: number): void;
   stopPolling(): void;
+  pollIfStale?(minIntervalMs?: number): void;
 }
 
 export interface ProgressStoreAdapter {
@@ -676,6 +677,9 @@ export class AudioManager {
       if (!status.isBuffering) {
         this.reconnectAttempts = 0;
         this.clearReconnectTimers();
+      }
+      if (isRadio) {
+        this.metadataService.pollIfStale?.(10000);
       }
     }
 

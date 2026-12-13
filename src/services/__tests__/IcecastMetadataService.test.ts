@@ -302,4 +302,38 @@ describe('fetchNowPlaying', () => {
     jest.advanceTimersByTime(20000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it('pollIfStale throttles background refreshes and avoids overlapping in-flight fetches', async () => {
+    jest.useFakeTimers();
+    let resolveStatus!: (value: unknown) => void;
+    const fetchMock = jest.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveStatus = resolve;
+        }),
+    );
+    global.fetch = fetchMock as jest.Mock;
+
+    // Initial stale poll starts a fetch; subsequent pollIfStale calls while in flight are skipped
+    icecastMetadataService.pollIfStale(10000);
+    icecastMetadataService.pollIfStale(10000);
+    jest.advanceTimersByTime(15000);
+    icecastMetadataService.pollIfStale(10000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resolveStatus({ ok: true, json: () => Promise.resolve({ icestats: {} }) });
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    // Wait out minIntervalMs -> next pollIfStale triggers another fetch
+    jest.advanceTimersByTime(10000);
+    icecastMetadataService.pollIfStale(10000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Calls within minIntervalMs are throttled even after fetch resolves
+    resolveStatus({ ok: true, json: () => Promise.resolve({ icestats: {} }) });
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    jest.advanceTimersByTime(5000);
+    icecastMetadataService.pollIfStale(10000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

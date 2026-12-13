@@ -51,6 +51,7 @@ function createMockMetadataService() {
     }),
     startPolling: jest.fn(),
     stopPolling: jest.fn(),
+    pollIfStale: jest.fn(),
   };
 
   return {
@@ -698,5 +699,49 @@ describe('AudioManager', () => {
       didJustFinish: true,
     });
     expect(progressStore.clearProgress).toHaveBeenCalledWith(podcast2.url);
+  });
+
+  it('calls pollIfStale on active radio status heartbeats only', async () => {
+    const { engine, emitStatus } = createMockEngine();
+    const { service } = createMockMetadataService();
+    const manager = new AudioManager(engine, service, { debounceMs: 0 });
+
+    await manager.playRadio(radioSource);
+
+    // Paused heartbeat must not poll
+    emitStatus({
+      isPlaying: false,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 0,
+      duration: 0,
+      didJustFinish: false,
+    });
+    expect(service.pollIfStale).not.toHaveBeenCalled();
+
+    // Playing radio heartbeat polls if stale
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 0,
+      duration: 0,
+      didJustFinish: false,
+    });
+    expect(service.pollIfStale).toHaveBeenCalledWith(10000);
+
+    (service.pollIfStale as jest.Mock).mockClear();
+
+    // Playing podcast heartbeat must not poll radio metadata
+    await manager.playPodcast(podcastSource);
+    emitStatus({
+      isPlaying: true,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 10,
+      duration: 120,
+      didJustFinish: false,
+    });
+    expect(service.pollIfStale).not.toHaveBeenCalled();
   });
 });

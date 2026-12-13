@@ -46,6 +46,8 @@ class IcecastMetadataService {
   private coverCache: Map<string, string | null> = new Map();
   private listeners: ((metadata: SongMetadata) => void)[] = [];
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private lastFetchAt = 0;
+  private inFlightFetch: Promise<SongMetadata | null> | null = null;
 
   /**
    * Parse ICY metadata title format: "Title - Artist - Year - Album"
@@ -114,68 +116,90 @@ class IcecastMetadataService {
    * Deduplicates unchanged track titles so cover art APIs are only queried on track change.
    */
   async fetchNowPlaying(): Promise<SongMetadata | null> {
-    try {
-      const response = await fetch(Config.WEBE_STATUS_URL, { cache: 'no-store' });
-      if (response && response.ok === false) {
-        return null;
-      }
+    this.lastFetchAt = Date.now();
+    const task = (async (): Promise<SongMetadata | null> => {
+      try {
+        const response = await fetch(Config.WEBE_STATUS_URL, { cache: 'no-store' });
+        if (response && response.ok === false) {
+          return null;
+        }
 
-      const data = (await response.json()) as IcecastStatusResponse;
-      const rawSource = data?.icestats?.source;
-      const sources = Array.isArray(rawSource)
-        ? rawSource
-        : rawSource
-          ? [rawSource]
-          : [];
+        const data = (await response.json()) as IcecastStatusResponse;
+        const rawSource = data?.icestats?.source;
+        const sources = Array.isArray(rawSource)
+          ? rawSource
+          : rawSource
+            ? [rawSource]
+            : [];
 
-      const primary =
-        sources.find((s) => typeof s?.title === 'string' && s.title.trim().length > 0) ??
-        sources[0];
+        const primary =
+          sources.find((s) => typeof s?.title === 'string' && s.title.trim().length > 0) ??
+          sources[0];
 
-      const rawTitle = typeof primary?.title === 'string' ? primary.title.trim() : '';
-      const listeners =
-        typeof primary?.listeners === 'number' && Number.isFinite(primary.listeners)
-          ? primary.listeners
-          : 0;
+        const rawTitle = typeof primary?.title === 'string' ? primary.title.trim() : '';
+        const listeners =
+          typeof primary?.listeners === 'number' && Number.isFinite(primary.listeners)
+            ? primary.listeners
+            : 0;
 
-      if (rawTitle && rawTitle !== 'WeBe Radio') {
-        if (rawTitle === this.lastRawTitle && this.lastMetadata) {
+        if (rawTitle && rawTitle !== 'WeBe Radio') {
+          if (rawTitle === this.lastRawTitle && this.lastMetadata) {
+            if (this.lastMetadata.listeners !== listeners) {
+              this.lastMetadata = { ...this.lastMetadata, listeners };
+              this.notifyListeners(this.lastMetadata);
+            }
+            return this.lastMetadata;
+          }
+          return await this.processIcyMetadata(rawTitle, listeners);
+        }
+
+        if (this.lastMetadata) {
           if (this.lastMetadata.listeners !== listeners) {
             this.lastMetadata = { ...this.lastMetadata, listeners };
             this.notifyListeners(this.lastMetadata);
           }
           return this.lastMetadata;
         }
-        return await this.processIcyMetadata(rawTitle, listeners);
-      }
 
-      if (this.lastMetadata) {
-        if (this.lastMetadata.listeners !== listeners) {
-          this.lastMetadata = { ...this.lastMetadata, listeners };
-          this.notifyListeners(this.lastMetadata);
+        if (listeners > 0) {
+          const metadata: SongMetadata = {
+            title: '',
+            artist: '',
+            album: '',
+            year: '',
+            coverUrl: DEFAULT_COVER_URL,
+            listeners,
+          };
+          this.lastMetadata = metadata;
+          this.notifyListeners(metadata);
+          return metadata;
         }
-        return this.lastMetadata;
-      }
 
-      if (listeners > 0) {
-        const metadata: SongMetadata = {
-          title: '',
-          artist: '',
-          album: '',
-          year: '',
-          coverUrl: DEFAULT_COVER_URL,
-          listeners,
-        };
-        this.lastMetadata = metadata;
-        this.notifyListeners(metadata);
-        return metadata;
+        return null;
+      } catch (error) {
+        if (__DEV__) console.log('Icecast status fetch error:', error);
+        return null;
       }
+    })();
 
-      return null;
-    } catch (error) {
-      if (__DEV__) console.log('Icecast status fetch error:', error);
-      return null;
+    this.inFlightFetch = task;
+    try {
+      return await task;
+    } finally {
+      if (this.inFlightFetch === task) {
+        this.inFlightFetch = null;
+      }
     }
+  }
+
+  /**
+   * Trigger a background refresh when no request is already running and at least
+   * `minIntervalMs` has elapsed since the previous fetch started.
+   */
+  pollIfStale(minIntervalMs = 10000): void {
+    if (this.inFlightFetch) return;
+    if (Date.now() - this.lastFetchAt < minIntervalMs) return;
+    void this.fetchNowPlaying();
   }
 
   /**
@@ -407,6 +431,8 @@ class IcecastMetadataService {
     this.coverCache.clear();
     this.lastMetadata = null;
     this.lastRawTitle = null;
+    this.lastFetchAt = 0;
+    this.inFlightFetch = null;
     this.stopPolling();
   }
 }

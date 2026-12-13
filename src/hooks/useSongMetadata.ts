@@ -46,16 +46,16 @@ export default function useSongMetadata() {
     };
   }, [defaultCover]);
 
-  // Restore metadata when app resumes from background
+  // Restore and refresh metadata when app returns to foreground
   useEffect(() => {
     const handleAppStateChange = (nextAppState: string) => {
       if (nextAppState === 'active') {
-        // App came to foreground - restore last metadata if available
         const lastMetadata = icecastMetadataService.getLastMetadata();
-        if (lastMetadata && (!songMetadata.title || songMetadata.title === '')) {
+        if (lastMetadata) {
           setSongMetadata(lastMetadata);
           setCover(lastMetadata.coverUrl || defaultCover);
         }
+        void icecastMetadataService.fetchNowPlaying();
       }
     };
 
@@ -64,7 +64,7 @@ export default function useSongMetadata() {
     return () => {
       subscription.remove();
     };
-  }, [songMetadata.title, defaultCover]);
+  }, [defaultCover]);
 
   return { songMetadata, cover };
 }
