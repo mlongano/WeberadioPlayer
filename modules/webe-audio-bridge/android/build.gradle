@@ -1,0 +1,30 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'radio.webe.app.bridge'
+version = '1.0.0'
+
+android {
+  namespace "radio.webe.app.bridge"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+
+  compileOptions {
+    targetCompatibility JavaVersion.VERSION_1_8
+  }
+}
+
+repositories {
+  mavenCentral()
+}
+
+dependencies {
+  def androidxMedia3Version = "1.9.1"
+  implementation "androidx.media3:media3-common:$androidxMedia3Version"
+  implementation "androidx.media3:media3-exoplayer:$androidxMedia3Version"
+  implementation "androidx.media3:media3-extractor:$androidxMedia3Version"
+}

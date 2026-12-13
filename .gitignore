@@ -42,8 +42,8 @@ expo-env.d.ts
 # @end expo-cli
 
 # ios and android build files
-ios/
-android/
+/ios/
+/android/
 
 .env
 .env.json
