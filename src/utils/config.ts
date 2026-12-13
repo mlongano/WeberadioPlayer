@@ -1,11 +1,11 @@
 export const Config = {
-  STRAPI_URL_BASE: process.env.EXPO_PUBLIC_STRAPI_URL_BASE,
+  STRAPI_URL_BASE: process.env.EXPO_PUBLIC_STRAPI_URL_BASE || 'https://api.webe.radio',
   PUSH_SERVICE_URL:
     process.env.EXPO_PUBLIC_PUSH_SERVICE_URL ||
     (process.env.EXPO_PUBLIC_STRAPI_URL_BASE
       ? `${process.env.EXPO_PUBLIC_STRAPI_URL_BASE.replace(/\/+$/, '')}/push`
       : 'https://api.webe.radio/push'),
-  DEFAULT_PAGE_SIZE: process.env.EXPO_PUBLIC_DEFAULT_PAGE_SIZE,
+  DEFAULT_PAGE_SIZE: process.env.EXPO_PUBLIC_DEFAULT_PAGE_SIZE || '50',
   DISCOGS_KEY: process.env.EXPO_PUBLIC_DISCOGS_KEY,
   DISCOGS_SECRET: process.env.EXPO_PUBLIC_DISCOGS_SECRET,
   WEBE_STREAM_URL: process.env.EXPO_PUBLIC_WEBE_STREAM_URL || 'https://stream.webe.radio/live',
