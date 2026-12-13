@@ -31,7 +31,7 @@
         "backgroundColor": "#ffffff"
       },
       "package": "radio.webe.app",
-      "versionCode": 37,
+      "versionCode": 38,
       "googleServicesFile": "./secrets/google-services.json",
       "permissions": [
         "android.permission.WAKE_LOCK",
