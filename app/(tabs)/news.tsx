@@ -1,122 +1,183 @@
-import React, {useState, useEffect} from 'react';
-import {View, StyleSheet, ScrollView, FlatList} from 'react-native';
-import {Text, useTheme, Card} from 'react-native-paper';
-import {postsFetchAll, queryPosts} from '../api/fetch';
-import {Config} from '../utils/config';
-import Markdown from 'react-native-marked';
-import LoadingSpinner from '../components/LoadingSpinner';
-import ArticleCard from '../components/ArticleCard';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import { View, StyleSheet, FlatList, Image } from 'react-native';
+import { Text, useTheme } from 'react-native-paper';
+import { useRouter } from 'expo-router';
+import { fetchHeroConfig, postsFetchAll, queryPosts } from '../../src/api/fetch';
+import { PostQuery } from '../../src/api/types';
+import LoadingSpinner from '@/src/components/LoadingSpinner';
+import ErrorMessage from '@/src/components/ErrorMessage';
+import ArticleCard from '@/src/components/ArticleCard';
+import { cachePost, cachePosts } from '@/src/utils/articleHelpers';
 
 const NewsScreen: React.FC = () => {
-  const [posts, setPosts] = useState<any[]>([]);
+  const router = useRouter();
+  const [posts, setPosts] = useState<PostQuery[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [heroImageUrl, setHeroImageUrl] = useState<string | undefined>(undefined);
+
+  const fetchPosts = useCallback(async (isRefresh = false) => {
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
+    setError(null);
+    try {
+      const query = {
+        sort: 'date:desc',
+        ...queryPosts,
+      };
+      const posts = await postsFetchAll(query);
+      const loadedPosts: PostQuery[] = Array.isArray(posts) ? posts : [];
+      cachePosts(loadedPosts);
+      setPosts(loadedPosts);
+    } catch (err) {
+      console.error(err);
+      setError('Impossibile caricare le notizie.');
+    } finally {
+      if (isRefresh) {
+        setRefreshing(false);
+      } else {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  const handleRefresh = useCallback(() => {
+    fetchPosts(true);
+  }, [fetchPosts]);
+
+  const handleRetry = useCallback(() => {
+    fetchPosts(false);
+  }, [fetchPosts]);
 
   useEffect(() => {
-    const fetchPosts = async () => {
-      try {
-        const query = {
-          sort: 'date:desc',
-          ...queryPosts,
-        };
-        const posts = await postsFetchAll(query);
-
-        setPosts(posts);
-      } catch (error) {
-        console.error(error);
-      }
-    };
-
     fetchPosts();
-    setLoading(false);
+  }, [fetchPosts]);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchHeroConfig()
+      .then((cfg) => {
+        if (mounted && cfg.images.blog) {
+          setHeroImageUrl(cfg.images.blog);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   const theme = useTheme();
 
-  const styles = StyleSheet.create({
+  const styles = useMemo(() => StyleSheet.create({
     container: {
       flex: 1,
-      padding: 20,
       backgroundColor: theme.colors.background,
     },
-    loading: {
-      fontSize: 18,
-      alignSelf: 'center',
-    },
-    item: {
-      marginBottom: 20,
-      borderWidth: 1,
-      borderColor: theme.colors.primary,
-      borderRadius: 10,
-    },
-    avatar: {
-      marginRight: 10,
-      width: 100,
-      height: 100,
-      borderRadius: 10,
+    listContent: {
+      padding: 16,
+      paddingBottom: 28,
     },
     separator: {
-      height: 1,
-      marginVertical: 10,
+      height: 14,
     },
-  });
+    heroBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: 12,
+      marginBottom: 16,
+      borderRadius: 14,
+      backgroundColor: theme.colors.secondaryContainer,
+      borderWidth: 1,
+      borderColor: theme.colors.outlineVariant,
+    },
+    heroBannerImage: {
+      width: 56,
+      height: 56,
+      borderRadius: 10,
+    },
+    heroBannerText: {
+      flex: 1,
+      marginLeft: 12,
+    },
+    heroBannerTitle: {
+      fontSize: 16,
+      fontWeight: 'bold',
+      color: theme.colors.onSecondaryContainer,
+    },
+    heroBannerSub: {
+      fontSize: 12,
+      color: theme.colors.onSecondaryContainer,
+      opacity: 0.85,
+      marginTop: 2,
+    },
+  }), [theme]);
 
-  const renderItem = ({item}: {item: any}) => {
-    const post = item.attributes;
-    const hash = post?.image?.data?.attributes?.hash;
-    const ext = post?.image?.data?.attributes?.ext;
-    const image = `${Config.STRAPI_URL_BASE}/uploads/small_${hash}${ext}`;
-    const date = new Intl.DateTimeFormat('it-IT', {
-      year: 'numeric',
-      month: 'long',
-      day: '2-digit',
-    }).format(new Date(post.date));
-
-    const isValid = !/<(.|\n)*?>/gm.test(post.article);
-    //console.log("isValid:", isValid);
+  const listHeader = useMemo(() => {
+    if (!heroImageUrl) return null;
     return (
-      <Card key={item.id}>
-        <Card.Cover source={{uri: image}} />
-        <Card.Content>
-          <Text variant="headlineSmall">{post.title}</Text>
-          {isValid ? (
-            <Markdown
-              value={post.article}
-              flatListProps={{
-                initialNumToRender: 8,
-                contentContainerStyle: {
-                  padding: 10,
-                  marginRight: 0,
-                  backgroundColor: theme.colors.background,
-                },
-              }}
-            />
-          ) : (
-            <Text>{post.article}</Text>
-          )}
-        </Card.Content>
-      </Card>
+      <View style={styles.heroBanner}>
+        <Image
+          source={{ uri: heroImageUrl }}
+          style={styles.heroBannerImage}
+          resizeMode="contain"
+          accessible={true}
+          accessibilityLabel="Illustrazione Notizie WeBe Radio"
+        />
+        <View style={styles.heroBannerText}>
+          <Text style={styles.heroBannerTitle}>Notizie da WeBe Radio</Text>
+          <Text style={styles.heroBannerSub}>Novità, eventi e aggiornamenti dalla rete</Text>
+        </View>
+      </View>
     );
-  };
+  }, [heroImageUrl, styles]);
+
+  const handleOpenPost = useCallback(
+    (post: PostQuery) => {
+      cachePost(post);
+      router.push({
+        pathname: '/article',
+        params: { slug: post.slug },
+      });
+    },
+    [router],
+  );
+
+  const renderItem = useCallback(
+    ({ item }: { item: PostQuery }) => (
+      <ArticleCard post={item} onPress={handleOpenPost} />
+    ),
+    [handleOpenPost],
+  );
+
+  const renderSeparator = useCallback(
+    () => <View style={styles.separator} />,
+    [styles.separator],
+  );
 
   if (loading) {
     return <LoadingSpinner />;
   }
 
+  if (error) {
+    return <ErrorMessage message={error} onRetry={handleRetry} />;
+  }
+
   return (
     <FlatList
       style={styles.container}
+      contentContainerStyle={styles.listContent}
       data={posts}
-      renderItem={({item}) => <ArticleCard post={item.attributes} />}
-      ListHeaderComponent={() => (
-        <>
-          {posts.map(item => (
-            <React.Fragment key={item.id}>
-              <View style={styles.separator} />
-              <ArticleCard post={item.attributes} />
-            </React.Fragment>
-          ))}
-        </>
-      )}
+      ListHeaderComponent={listHeader ?? undefined}
+      renderItem={renderItem}
+      ItemSeparatorComponent={renderSeparator}
+      keyExtractor={(item) => item.id.toString()}
+      refreshing={refreshing}
+      onRefresh={handleRefresh}
     />
   );
 };

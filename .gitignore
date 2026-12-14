@@ -7,6 +7,7 @@ node_modules/
 .expo/
 dist/
 web-build/
+credentials.json
 
 # Native
 *.orig.*
@@ -41,6 +42,20 @@ expo-env.d.ts
 # @end expo-cli
 
 # ios and android build files
-ios/
-android/
+/ios/
+/android/
 
+.env
+.env.json
+ios-old/
+.idea/
+webe-radio-415421-ac81618ca34a.json
+*.apk
+*.aab
+secrets
+webe-radio-coverServer-main
+/.agents/
+/.claude/
+/.pi/
+/skills-lock.json
+store-assets/

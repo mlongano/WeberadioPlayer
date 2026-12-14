@@ -1,64 +1,40 @@
-import React, {useEffect, useState} from 'react';
-import {episodesFetchAll, queryEpisodes} from '../api/fetch';
-import {Config} from '../utils/config';
-import LoadingSpinner from '../components/LoadingSpinner';
-import EpisodeCard from '../components/EpisodeCard';
+import React, { useCallback, useEffect, useState } from 'react';
+import { episodesFetchAll, queryEpisodes } from '../../src/api/fetch';
+import { EpisodeQuery } from '../../src/api/types';
+import LoadingSpinner from '@/src/components/LoadingSpinner';
+import ErrorMessage from '@/src/components/ErrorMessage';
+import RandomEpisode from '@/src/components/RandomEpisode';
 
 const HomeScreen: React.FC = () => {
-  const [episode, setEpisode] = useState<any>({});
-  const [loading, setLoading] = useState<boolean>(true);
+  const [episodes, setEpisodes] = useState<EpisodeQuery[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const fetchRandomEpisode = async () => {
-      try {
-        const query = {
-          sort: 'date:desc',
-          ...queryEpisodes,
-        };
-        const episodes = await episodesFetchAll(query);
-
-        const numberOfEpisodes = episodes?.length;
-        const selectedEpisode = Math.floor(Math.random() * numberOfEpisodes);
-        // eslint-disable-next-line @typescript-eslint/no-shadow
-        let episode = episodes[selectedEpisode]?.attributes;
-        while (!episode?.audio?.data?.attributes?.url) {
-          // eslint-disable-next-line @typescript-eslint/no-shadow
-          const selectedEpisode = Math.floor(Math.random() * numberOfEpisodes);
-          episode = episodes[selectedEpisode]?.attributes;
-        }
-        setEpisode(episode);
-        setLoading(false);
-        //console.log("episode:", episode.audio.data.attributes.url);
-        //console.log("schools", schools);
-        //console.log("strapiUrlBase", strapiUrlBase);
-        //console.log("heroImage", heroImage);
-        //console.log("homePageText", homePageText);
-      } catch (error) {
-        console.error(error);
-      }
-    };
-
-    fetchRandomEpisode();
+  const fetchEpisodes = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const query = {
+        sort: 'date:desc',
+        ...queryEpisodes,
+      };
+      const fetchedEpisodes = await episodesFetchAll(query);
+      setEpisodes(fetchedEpisodes);
+    } catch (err) {
+      console.error(err);
+      setError('Impossibile caricare gli episodi.');
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
 
-  const audioUrl = `${Config.STRAPI_URL_BASE}${episode?.audio?.data?.attributes?.url}`;
-  const imageUrl = `${Config.STRAPI_URL_BASE}${episode?.cover?.data?.attributes?.url}`;
-  //console.log("audioUrl", audioUrl);
-  //console.log("imageUrl", imageUrl);
+  useEffect(() => {
+    fetchEpisodes();
+  }, [fetchEpisodes]);
 
-  if (loading) {
-    return <LoadingSpinner />;
-  }
-
-  //console.log("current time", currentTime);
-  return (
-    <EpisodeCard
-      title={episode?.title}
-      description={episode?.description}
-      audioUrl={audioUrl}
-      imageUrl={imageUrl}
-    />
-  );
+  if (isLoading) return <LoadingSpinner />;
+  if (error) return <ErrorMessage message={error} onRetry={fetchEpisodes} />;
+  return <RandomEpisode episodes={episodes} />;
 };
 
 export default HomeScreen;

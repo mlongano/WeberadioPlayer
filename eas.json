@@ -1,0 +1,80 @@
+{
+  "cli": {
+    "version": ">= 7.3.0",
+    "appVersionSource": "local"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_STRAPI_URL_BASE": "https://api.webe.radio",
+        "EXPO_PUBLIC_DEFAULT_PAGE_SIZE": "50"
+      },
+      "android": {
+        "image": "latest",
+        "autoIncrement": "versionCode",
+        "env": {
+          "ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES": "ON"
+        }
+      }
+    },
+    "preview": {
+      "channel": "preview",
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_STRAPI_URL_BASE": "https://api.webe.radio",
+        "EXPO_PUBLIC_DEFAULT_PAGE_SIZE": "50"
+      },
+      "android": {
+        "image": "latest",
+        "buildType": "apk",
+        "autoIncrement": "versionCode",
+        "env": {
+          "ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES": "ON"
+        }
+      },
+      "ios": {
+        "simulator": true,
+        "image": "latest"
+      }
+    },
+    "production": {
+      "channel": "production",
+      "env": {
+        "EXPO_PUBLIC_STRAPI_URL_BASE": "https://api.webe.radio",
+        "EXPO_PUBLIC_DEFAULT_PAGE_SIZE": "50"
+      },
+      "android": {
+        "image": "latest",
+        "buildType": "app-bundle",
+        "gradleCommand": ":app:bundleRelease",
+        "autoIncrement": "versionCode",
+        "env": {
+          "ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES": "ON"
+        }
+      },
+      "ios": {
+        "image": "latest"
+      }
+    }
+  },
+  "submit": {
+    "internal": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "completed"
+      }
+    },
+    "production": {
+      "android": {
+        "track": "production",
+        "releaseStatus": "completed"
+      },
+      "ios": {
+        "ascAppId": "6478467829",
+        "appleTeamId": "T666R2XYBA"
+      }
+    }
+  }
+}

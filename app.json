@@ -2,41 +2,117 @@
   "expo": {
     "name": "WeBeRadioApp",
     "slug": "webe-radio-app",
-    "version": "1.0.0",
-    "orientation": "portrait",
+    "version": "5.5.0",
+    "orientation": "default",
     "icon": "./app/assets/logo.png",
     "scheme": "webe",
     "userInterfaceStyle": "automatic",
-    "splash": {
-      "image": "./app/assets/logo.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
-    },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "radio.webe.app"
+      "bundleIdentifier": "radio.webe.app",
+      "buildNumber": "2.7.0",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleDevelopmentRegion": "it",
+        "CFBundleLocalizations": [
+          "it"
+        ],
+        "UIBackgroundModes": [
+          "audio"
+        ]
+      }
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./app/assets/logo.png",
         "backgroundColor": "#ffffff"
       },
-      "package": "radio.webe.app"
+      "package": "radio.webe.app",
+      "versionCode": 38,
+      "googleServicesFile": "./secrets/google-services.json",
+      "permissions": [
+        "android.permission.WAKE_LOCK",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
     },
     "web": {
       "bundler": "metro",
       "output": "static",
       "favicon": "./app/assets/logo.png"
     },
-    "plugins": ["expo-router"],
+    "plugins": [
+      "./plugins/withGoogleServicesEnv.js",
+      "expo-router",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": true,
+          "enableBackgroundRecording": false
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "packagingOptions": {
+              "pickFirst": [
+                "**/libc++_shared.so",
+                "**/libjsc.so"
+              ]
+            }
+          },
+          "ios": {
+            "deploymentTarget": "16.4"
+          }
+        }
+      ],
+      "expo-font",
+      "expo-web-browser",
+      "expo-asset",
+      [
+        "expo-notifications",
+        {
+          "color": "#6750a4",
+          "defaultChannel": "weberadio-default",
+          "mode": "production"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./app/assets/logo.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff"
+        }
+      ],
+      "./plugins/withIosPodDeploymentTarget.js",
+      "./plugins/withAndroidAuto.js",
+      "./plugins/withCarPlay.js"
+    ],
     "experiments": {
       "typedRoutes": true
     },
     "extra": {
       "eas": {
         "projectId": "32102b06-aef8-43cc-b8b9-e178583b3274"
+      },
+      "router": {
+        "origin": false
       }
-    }
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/32102b06-aef8-43cc-b8b9-e178583b3274"
+    },
+    "owner": "webmaster-ittmarconi"
   }
 }

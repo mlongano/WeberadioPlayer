@@ -1,0 +1,61 @@
+// hooks/useSongMetadata.ts
+import { useEffect, useState } from 'react';
+import { useColorScheme, AppState } from 'react-native';
+import { icecastMetadataService, SongMetadata } from '../../src/services/IcecastMetadataService';
+
+export default function useSongMetadata() {
+  const defaultCoverLight = "https://webe.radio/images/logo-light.png";
+  const defaultCoverDark = "https://webe.radio/images/logo-dark.png";
+
+  const [songMetadata, setSongMetadata] = useState<SongMetadata>({ title: '', artist: '', album: '', year: '', coverUrl: '', listeners: 0 });
+  const colorMode = useColorScheme();
+
+  const [defaultCover, setDefaultCover] = useState<string>(colorMode === "light" ? defaultCoverLight : defaultCoverDark);
+  const [cover, setCover] = useState<string>(defaultCoverLight);
+
+  // Change default cover when color mode changes
+  useEffect(() => {
+    const nextDefaultCover = colorMode === "light" ? defaultCoverLight : defaultCoverDark;
+    if ((!cover) || cover === defaultCover) {
+      setCover(nextDefaultCover);
+    }
+    setDefaultCover(nextDefaultCover);
+  }, [colorMode]);
+
+  // Get current song metadata from ICY metadata enriched by IcecastMetadataService
+  useEffect(() => {
+    // Listen to enriched ICY metadata from IcecastMetadataService
+    const handleEnrichedMetadata = (metadata: SongMetadata) => {
+      setSongMetadata(metadata);
+      setCover(metadata.coverUrl || defaultCover);
+    };
+
+    icecastMetadataService.addListener(handleEnrichedMetadata);
+
+    return () => {
+      icecastMetadataService.removeListener(handleEnrichedMetadata);
+    };
+  }, [defaultCover]);
+
+  // Restore and refresh metadata when app returns to foreground
+  useEffect(() => {
+    const handleAppStateChange = (nextAppState: string) => {
+      if (nextAppState === 'active') {
+        const lastMetadata = icecastMetadataService.getLastMetadata();
+        if (lastMetadata) {
+          setSongMetadata(lastMetadata);
+          setCover(lastMetadata.coverUrl || defaultCover);
+        }
+        void icecastMetadataService.fetchNowPlaying();
+      }
+    };
+
+    const subscription = AppState.addEventListener('change', handleAppStateChange);
+
+    return () => {
+      subscription.remove();
+    };
+  }, [defaultCover]);
+
+  return { songMetadata, cover };
+}

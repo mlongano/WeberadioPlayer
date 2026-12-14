@@ -1,240 +1,528 @@
-import React, {useState, useEffect, useRef} from 'react';
-import {
-  View,
-  StyleSheet,
-  ScrollView,
-  useColorScheme,
-  Image,
-} from 'react-native';
+import React, { useState, useEffect, useRef, useMemo, useCallback, useDeferredValue } from 'react';
+
+import { FlatList, View, Image, ScrollView, StyleSheet } from 'react-native';
 import {
   Text,
   useTheme,
   Card,
+  Chip,
   Searchbar,
   Button,
-  ActivityIndicator,
+  IconButton,
 } from 'react-native-paper';
-import {episodesFetchAll, queryEpisodes} from '../api/fetch';
-import {Config} from '../utils/config';
+import {
+  episodesFetchAll,
+  flattenEpisode,
+  queryEpisodes,
+  schoolsFetchAllBasic,
+} from '../../src/api/fetch';
 import Fuse from 'fuse.js';
-import Video from 'react-native-video';
-import LoadingSpinner from '../components/LoadingSpinner';
-import SeekBar from '../components/SeekBar';
-import {useNavigation} from '@react-navigation/native';
+import LoadingSpinner from '@/src/components/LoadingSpinner';
+import ErrorMessage from '@/src/components/ErrorMessage';
+
+import { useRouter } from 'expo-router';
+import { EpisodeQuery, SchoolQuery } from '../../src/api/types';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { Config } from '../../src/utils/config';
+import { useEpisodeStorage } from '../../src/hooks/useEpisodeStorage';
+import {
+  MIN_RESUME_SECONDS,
+  normalizeEpisodeKey,
+} from '../../src/services/EpisodeStorageService';
+import { formatDuration, stripMarkdown } from '../../src/utils/helpers';
+import {
+  deriveSchoolsFromEpisodes,
+  episodeMatchesSchool,
+  EXPLORE_SEARCH_KEYS,
+  SchoolFilterOption,
+} from '../../src/utils/episodeFilters';
+
+type Episode = {
+  title: string;
+  description: string;
+  audioUrl: string;
+  imageUrl: string;
+  schools: string;
+  podcastTitle: string;
+  slug: string;
+};
 
 const ExploreScreen: React.FC = () => {
-  const [episodes, setEpisodes] = useState<any[]>([]);
+  const [episodes, setEpisodes] = useState<EpisodeQuery[]>([]);
+  const [schools, setSchools] = useState<SchoolFilterOption[]>([]);
+  const [selectedSchoolSlug, setSelectedSchoolSlug] = useState<string | null>(null);
+  const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
+  const {
+    favoritesByUrl,
+    favoritesCount,
+    isFavorite,
+    toggleFavorite,
+    getProgress,
+  } = useEpisodeStorage();
   const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const listRef = useRef<FlatList>(null);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+  const CONTENT_OFFSET_THRESHOLD = 300;
 
-  const [playingIndex, setPlayingIndex] = useState(-1);
-  const audioElements = useRef<Video[]>([]);
-  const [currentTime, setCurrentTime] = useState<number[]>([]);
-  const [duration, setDuration] = useState<number[]>([]);
+  const router = useRouter();
 
-  const navigation = useNavigation();
+  const fetchEpisodes = useCallback(async (isRefresh = false) => {
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
+    setError(null);
+    try {
+      const query = {
+        sort: 'date:desc',
+        ...queryEpisodes,
+      };
+      const [episodesRes, schoolsRes] = await Promise.allSettled([
+        episodesFetchAll(query),
+        schoolsFetchAllBasic(),
+      ]);
 
-  useEffect(() => {
-    const fetchPosts = async () => {
-      try {
-        const query = {
-          sort: 'date:desc',
-          ...queryEpisodes,
-        };
-        const episodes = await episodesFetchAll(query);
-        setEpisodes(episodes);
-      } catch (error) {
-        console.error(error);
+      if (episodesRes.status !== 'fulfilled') {
+        throw episodesRes.reason;
       }
-    };
 
-    fetchPosts();
-    setLoading(false);
+      const loadedEpisodes: EpisodeQuery[] = episodesRes.value ?? [];
+      setEpisodes(loadedEpisodes);
+
+      if (schoolsRes.status === 'fulfilled' && Array.isArray(schoolsRes.value)) {
+        setSchools(
+          (schoolsRes.value as SchoolQuery[]).map((s) => ({
+            slug: s.slug,
+            short_name: s.short_name || s.name,
+          })),
+        );
+      } else {
+        setSchools(deriveSchoolsFromEpisodes(loadedEpisodes));
+      }
+    } catch (err) {
+      console.error(err);
+      setError('Impossibile caricare gli episodi.');
+    } finally {
+      if (isRefresh) {
+        setRefreshing(false);
+      } else {
+        setLoading(false);
+      }
+    }
   }, []);
 
-  function seek(index: number, time: number, isPlaying = true) {
-    time = Math.round(time);
-    audioElements.current[index] && audioElements.current[index].seek(time);
-    const newCurrentTime = [...currentTime];
-    newCurrentTime[index] = time;
-    setCurrentTime(newCurrentTime);
-    setPlaying(index, isPlaying);
-  }
+  const handleRefresh = useCallback(() => {
+    fetchEpisodes(true);
+  }, [fetchEpisodes]);
 
-  function onSeeking(index: number) {
-    return (time: number) => {
-      seek(index, time, true);
-    };
-  }
+  const handleRetry = useCallback(() => {
+    fetchEpisodes(false);
+  }, [fetchEpisodes]);
 
-  const setPlaying = (index: number, isPlaying: boolean) => {
-    if (playingIndex === index && !isPlaying) {
-      setPlayingIndex(-1);
-    } else {
-      setPlayingIndex(index);
-    }
-  };
+  useEffect(() => {
+    fetchEpisodes();
+  }, [fetchEpisodes]);
 
-  const handlePlay = (index: number) => {
-    if (playingIndex !== -1 && playingIndex !== index) {
-      setPlayingIndex(index);
-    } else if (playingIndex !== -1) {
-      setPlayingIndex(-1);
-    } else {
-      setPlayingIndex(index);
-    }
-  };
   const theme = useTheme();
-  const styles = StyleSheet.create({
+  const styles = useMemo(() => StyleSheet.create({
     container: {
       flex: 1,
-      padding: 20,
       backgroundColor: theme.colors.background,
     },
-    item: {
-      flexDirection: 'row',
+    searchBar: {
+      marginHorizontal: 10,
+      marginTop: 10,
+      marginBottom: 8,
+    },
+    chipsWrapper: {
+      flexGrow: 0,
+      flexShrink: 0,
+      minHeight: 44,
+      marginBottom: 4,
+    },
+    chipsContent: {
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      gap: 8,
       alignItems: 'center',
-      marginBottom: 20,
-      paddingVertical: 10,
-      paddingHorizontal: 20,
-      borderWidth: 1,
-      borderColor: theme.colors.primary,
-      borderRadius: 10,
     },
-    coverImage: {
-      width: 80,
-      height: 80,
-      marginRight: 20,
-      borderRadius: 10,
+    chip: {
+      alignSelf: 'center',
     },
-    itemContent: {
+    cardCover: {
+      backgroundColor: theme.colors.surfaceVariant,
+    },
+    countCaption: {
+      paddingHorizontal: 14,
+      paddingVertical: 4,
+      fontSize: 12,
+      color: theme.colors.onSurfaceVariant,
+    },
+    descriptionPreview: {
+      marginTop: 6,
+      color: theme.colors.onSurfaceVariant,
+    },
+    progressWrap: {
+      marginTop: 8,
+    },
+    progressCaption: {
+      color: theme.colors.primary,
+      marginBottom: 4,
+    },
+    progressTrack: {
+      height: 4,
+      borderRadius: 2,
+      overflow: 'hidden',
+      backgroundColor: theme.colors.surfaceVariant,
+    },
+    progressFill: {
+      height: '100%',
+      borderRadius: 2,
+      backgroundColor: theme.colors.primary,
+    },
+    emptySubtitle: {
+      marginTop: 6,
+      textAlign: 'center',
+      color: theme.colors.onSurfaceVariant,
+    },
+    scrollTopButton: {
+      position: 'absolute',
+      bottom: 8,
+      right: 8,
+    },
+    emptyContainer: {
       flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 24,
     },
-    itemTitle: {
-      color: theme.colors.onBackground,
-      fontSize: 18,
-      fontWeight: 'bold',
-      marginBottom: 10,
+    emptyImage: {
+      width: '100%',
+      height: 240,
+      resizeMode: 'contain',
+      marginTop: 12,
     },
-    itemDescription: {
-      fontSize: 14,
-      color: theme.colors.onBackground,
-      marginBottom: 10,
-    },
-    itemButton: {
-      width: 80,
-    },
-    audioPlayerButton: {
-      marginLeft: 10,
-      width: 80,
-    },
-    audioPlayer: {
-      width: 0,
-      height: 0,
-      marginBottom: 0,
-    },
-    card: {
-      marginBottom: 20,
-    },
-  });
+  }), [theme]);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const options = {
+  const fuseOptions = useMemo(() => ({
     includeScore: true,
-    keys: [
-      'attributes.title',
-      'attributes.slug',
-      'attributes.description',
-      'attributes.date',
-      'attributes.tags.data.attributes.name',
-      'attributes.podcast.data.attributes.tags.data.attributes.name',
-      'attributes.podcast.data.attributes.title',
-      'attributes.podcast.data.attributes.slug',
-      'attributes.podcast.data.attributes.description',
-      'attributes.podcast.data.attributes.schools.data.attributes.name',
-      'attributes.podcast.data.attributes.schools.data.attributes.short_name',
-      'attributes.podcast.data.attributes.schools.data.attributes.slug',
-      'attributes.schools.data.attributes.name',
-      'attributes.schools.data.attributes.short_name',
-      'attributes.schools.data.attributes.slug',
-    ],
+    keys: EXPLORE_SEARCH_KEYS,
     threshold: 0,
     includeMatches: true,
     ignoreLocation: true,
     useExtendedSearch: true,
     findAllMatches: true,
-  };
+  }), []);
 
-  const fuse = new Fuse(episodes, options);
+  const filteredEpisodes = useMemo(() => {
+    return episodes.filter((ep) => {
+      if (!episodeMatchesSchool(ep, selectedSchoolSlug)) {
+        return false;
+      }
+      if (showFavoritesOnly) {
+        const epAudioUrl = normalizeEpisodeKey(
+          (Config.STRAPI_URL_BASE ?? '') + (ep.audio?.url ?? ''),
+        );
+        if (!epAudioUrl || !favoritesByUrl[epAudioUrl]) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [episodes, selectedSchoolSlug, showFavoritesOnly, favoritesByUrl]);
+
+  const fuse = useMemo(
+    () => new Fuse(filteredEpisodes, fuseOptions),
+    [filteredEpisodes, fuseOptions],
+  );
+  const deferredQuery = useDeferredValue(searchQuery);
   const fusePosts =
-    searchQuery.length > 0
-      ? fuse.search(searchQuery).map((result: any) => result.item)
-      : episodes;
+    deferredQuery.length > 0
+      ? fuse.search(deferredQuery).map((result) => result.item)
+      : filteredEpisodes;
+
+  const selectedSchoolName = useMemo(
+    () => schools.find((s) => s.slug === selectedSchoolSlug)?.short_name ?? null,
+    [schools, selectedSchoolSlug],
+  );
+
+  const countCaptionText = useMemo(() => {
+    const parts = [`${fusePosts.length} episodi`];
+    if (showFavoritesOnly) parts.push('Preferiti');
+    if (selectedSchoolName) parts.push(selectedSchoolName);
+    return parts.join(' · ');
+  }, [fusePosts.length, showFavoritesOnly, selectedSchoolName]);
+
+  const renderItem = useCallback(({ item }: { item: EpisodeQuery }) => {
+    const flatEpisode = flattenEpisode(item);
+    const episodeParams: Episode = {
+      title: flatEpisode.title,
+      description: flatEpisode.description,
+      audioUrl: flatEpisode.audioUrl,
+      imageUrl: flatEpisode.coverImageUrl,
+      schools: flatEpisode.schools.reduce(
+        (acc: string, school: { short_name: string }) => `${acc} ${school.short_name}`,
+        '',
+      ),
+      podcastTitle: flatEpisode.podcast.title,
+      slug: flatEpisode.slug,
+    };
+    const previewText = stripMarkdown(flatEpisode.description);
+    const savedProgress = getProgress(flatEpisode.audioUrl);
+    const favorited = isFavorite(flatEpisode.audioUrl);
+    const openEpisode = () => {
+      router.push({
+        pathname: '/episode',
+        params: episodeParams,
+      });
+    };
+
+    return (
+      <Card
+        style={{ margin: 10 }}
+        onPress={openEpisode}
+        accessible={true}
+        accessibilityLabel={`Episodio: ${flatEpisode.title} di ${flatEpisode.podcast.title}`}
+      >
+        <Card.Cover source={{ uri: flatEpisode.coverImageUrl }} style={styles.cardCover} />
+        <Card.Content>
+          <Text style={{ marginTop: 15 }} variant="titleMedium">
+            {flatEpisode.podcast.title}
+          </Text>
+          {flatEpisode.schools.map((school: { id: number; short_name: string }) => (
+            <Text key={school.id} variant="titleMedium">
+              {school.short_name}
+            </Text>
+          ))}
+          <Text variant="bodySmall">{flatEpisode.date}</Text>
+          <Text
+            style={{ marginBottom: 4, marginTop: 8 }}
+            variant="headlineSmall"
+          >
+            {flatEpisode.title}
+          </Text>
+          {previewText ? (
+            <Text
+              variant="bodyMedium"
+              numberOfLines={3}
+              ellipsizeMode="tail"
+              style={styles.descriptionPreview}
+            >
+              {previewText}
+            </Text>
+          ) : null}
+          {savedProgress && savedProgress.positionSeconds >= MIN_RESUME_SECONDS ? (
+            <View style={styles.progressWrap}>
+              <Text variant="labelSmall" style={styles.progressCaption}>
+                In ascolto · {formatDuration(savedProgress.positionSeconds)}
+              </Text>
+              {savedProgress.durationSeconds > 0 ? (
+                <View
+                  style={styles.progressTrack}
+                  accessibilityRole="progressbar"
+                  accessibilityValue={{
+                    min: 0,
+                    max: 100,
+                    now: Math.round(
+                      Math.min(
+                        1,
+                        Math.max(
+                          0,
+                          savedProgress.positionSeconds / savedProgress.durationSeconds,
+                        ),
+                      ) * 100,
+                    ),
+                  }}
+                >
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: `${Math.round(
+                          Math.min(
+                            1,
+                            Math.max(
+                              0,
+                              savedProgress.positionSeconds / savedProgress.durationSeconds,
+                            ),
+                          ) * 100,
+                        )}%`,
+                      },
+                    ]}
+                  />
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </Card.Content>
+        <Card.Actions>
+          <IconButton
+            icon={favorited ? 'bookmark' : 'bookmark-outline'}
+            iconColor={favorited ? theme.colors.primary : theme.colors.onSurfaceVariant}
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              toggleFavorite(episodeParams);
+            }}
+            accessibilityLabel={
+              favorited
+                ? `Rimuovi ${flatEpisode.title} dai preferiti`
+                : `Salva ${flatEpisode.title} nei preferiti`
+            }
+          />
+          <Button
+            icon={'play'}
+            mode="elevated"
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              openEpisode();
+            }}
+            buttonColor={theme.colors.primary}
+            textColor={theme.colors.onPrimary}
+            accessibilityLabel={`Apri episodio ${flatEpisode.title}`}
+          >
+            Apri
+          </Button>
+        </Card.Actions>
+      </Card>
+    );
+  }, [
+    router,
+    theme.colors.primary,
+    theme.colors.onPrimary,
+    theme.colors.onSurfaceVariant,
+    styles.cardCover,
+    styles.descriptionPreview,
+    styles.progressWrap,
+    styles.progressCaption,
+    styles.progressTrack,
+    styles.progressFill,
+    getProgress,
+    isFavorite,
+    toggleFavorite,
+  ]);
 
   if (loading) {
     return <LoadingSpinner />;
   }
 
+  if (error) {
+    return <ErrorMessage message={error} onRetry={handleRetry} />;
+  }
+
   return (
-    <ScrollView>
-      <View style={{marginBottom: 20}}></View>
-      <Searchbar
-        style={{margin: 10}}
-        value={searchQuery}
-        onChangeText={text => setSearchQuery(text)}
-        icon="magnify"
-        placeholder="Cerca..."
-      />
+    <View style={styles.container}>
+      <SafeAreaProvider>
+        <Searchbar
+          style={styles.searchBar}
+          value={searchQuery}
+          onChangeText={text => setSearchQuery(text)}
+          icon="magnify"
+          placeholder="Cerca..."
+          accessibilityLabel="Cerca episodi"
+        />
 
-      <View>
+        {schools.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.chipsWrapper}
+            contentContainerStyle={styles.chipsContent}
+          >
+            <Chip
+              selected={selectedSchoolSlug === null && !showFavoritesOnly}
+              onPress={() => {
+                setSelectedSchoolSlug(null);
+                setShowFavoritesOnly(false);
+              }}
+              style={styles.chip}
+              compact
+              accessibilityLabel="Mostra tutte le scuole"
+            >
+              Tutte
+            </Chip>
+            <Chip
+              selected={showFavoritesOnly}
+              icon={showFavoritesOnly ? 'bookmark' : 'bookmark-outline'}
+              onPress={() => setShowFavoritesOnly((prev) => !prev)}
+              style={styles.chip}
+              compact
+              accessibilityLabel="Filtra solo episodi preferiti"
+            >
+              {favoritesCount > 0 ? `Preferiti (${favoritesCount})` : 'Preferiti'}
+            </Chip>
+            {schools.map((school) => {
+              const selected = selectedSchoolSlug === school.slug;
+              return (
+                <Chip
+                  key={school.slug}
+                  selected={selected}
+                  onPress={() =>
+                    setSelectedSchoolSlug((prev) =>
+                      prev === school.slug ? null : school.slug,
+                    )
+                  }
+                  style={styles.chip}
+                  compact
+                  accessibilityLabel={`Filtra per ${school.short_name}`}
+                >
+                  {school.short_name}
+                </Chip>
+              );
+            })}
+          </ScrollView>
+        ) : null}
+
+        <Text style={styles.countCaption}>{countCaptionText}</Text>
+
         {fusePosts?.length > 0 ? (
-          fusePosts.map((episode: any, index) => {
-            const coverImageUrl =
-              Config.STRAPI_URL_BASE +
-              episode?.attributes?.cover?.data?.attributes?.url;
-            const audioUrl =
-              Config.STRAPI_URL_BASE +
-              episode?.attributes?.audio?.data?.attributes?.url;
-            //console.log("episode:", JSON.stringify(episode, null, 2));
-            const isPlaying = index === playingIndex;
-
-            return (
-              <Card key={episode.id} style={{margin: 10}} onPress={() => {}}>
-                <Card.Cover source={{uri: coverImageUrl}} />
-                <Card.Content>
-                  <Text variant="headlineSmall">
-                    {episode.attributes.title}
-                  </Text>
-                  <Text variant="bodySmall">
-                    {episode.attributes.description}
-                  </Text>
-                  <Text variant="bodySmall">{episode.attributes.date}</Text>
-                </Card.Content>
-                <Card.Actions>
-                  <Button
-                    icon={isPlaying ? 'stop' : 'play'}
-                    mode="elevated"
-                    onPress={() =>
-                      navigation.navigate('EpisodeCard', {episode})
-                    }
-                    buttonColor={theme.colors.primary}
-                    textColor={theme.colors.onPrimary}>
-                    Play
-                  </Button>
-                </Card.Actions>
-              </Card>
-            );
-          })
+          <FlatList
+            data={fusePosts}
+            renderItem={renderItem}
+            keyExtractor={item => item.id.toString()}
+            ref={listRef}
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            onScroll={event => {
+              const shouldShow = event.nativeEvent.contentOffset.y > CONTENT_OFFSET_THRESHOLD;
+              setShowScrollTop(prev => (prev === shouldShow ? prev : shouldShow));
+            }}
+          />
         ) : (
-          <View>
-            <Text>Nessuna notizia trovata</Text>
+          <View style={styles.emptyContainer}>
+            <Text variant="titleMedium">
+              {showFavoritesOnly && searchQuery.trim().length === 0
+                ? 'Nessun episodio salvato nei preferiti'
+                : 'Nessun episodio trovato'}
+            </Text>
+            {showFavoritesOnly && searchQuery.trim().length === 0 ? (
+              <Text variant="bodySmall" style={styles.emptySubtitle}>
+                Tocca l'icona segnalibro su un episodio per salvarlo qui.
+              </Text>
+            ) : null}
             <Image
-              source={require('../assets/undraw_page_not_found_su7k.png')}
-              style={{resizeMode: 'contain', width: '100%', height: '100%'}}
+              source={require('@/assets/undraw_page_not_found_su7k.png')}
+              style={styles.emptyImage}
             />
           </View>
         )}
-      </View>
-    </ScrollView>
+        {showScrollTop && (
+          <IconButton
+            icon="arrow-up-bold-circle"
+            iconColor={theme.colors.primary}
+            size={40}
+            style={styles.scrollTopButton}
+            onPress={() => {
+              listRef.current?.scrollToOffset({ offset: 0, animated: true });
+            }}
+            accessibilityLabel="Torna in cima alla lista"
+          />
+        )}
+      </SafeAreaProvider>
+    </View>
   );
 };
 

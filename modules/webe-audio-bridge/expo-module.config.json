@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["WeBeAudioBridgeModule"]
+  },
+  "android": {
+    "modules": ["radio.webe.app.bridge.WeBeAudioBridgeModule"]
+  }
+}

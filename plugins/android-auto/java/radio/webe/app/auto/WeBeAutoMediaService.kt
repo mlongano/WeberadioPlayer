@@ -1,0 +1,463 @@
+package radio.webe.app.auto
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Metadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.metadata.icy.IcyInfo
+import androidx.media3.extractor.metadata.id3.TextInformationFrame
+import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaConstants
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionError
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.ListeningExecutorService
+import com.google.common.util.concurrent.MoreExecutors
+import radio.webe.app.R
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+
+@OptIn(UnstableApi::class)
+class WeBeAutoMediaService : MediaLibraryService() {
+
+    private lateinit var catalog: WeBeAutoCatalog
+    private lateinit var exoPlayer: ExoPlayer
+    private lateinit var liveMetadataPlayer: WeBeLiveMetadataPlayer
+    private var mediaLibrarySession: MediaLibrarySession? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor: ListeningExecutorService =
+        MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(3))
+    private val scheduler: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor()
+
+    private val searchResultsCache = ConcurrentHashMap<String, List<MediaItem>>()
+
+    @Volatile
+    private var livePollFuture: ScheduledFuture<*>? = null
+
+    @Volatile
+    private var progressSaveFuture: ScheduledFuture<*>? = null
+
+    @Volatile
+    private var hasReceivedInBandIcy = false
+
+    @Volatile
+    private var lastInBandRawTitle: String? = null
+
+    private var liveRetryCount = 0
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                liveRetryCount = 0
+                if (liveMetadataPlayer.isPlayingLiveStream()) {
+                    startLivePolling()
+                    stopProgressSaving()
+                } else {
+                    stopLivePolling()
+                    startProgressSaving()
+                }
+            } else {
+                stopLivePolling()
+                stopProgressSaving()
+                saveCurrentEpisodePositionOnMain()
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            saveCurrentEpisodePositionOnMain()
+            if (mediaItem != null) {
+                val remoteArtwork = catalog.getRemoteArtworkUrlForMediaId(mediaItem.mediaId)
+                val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val durMs = exoPlayer.duration.let { if (it == C.TIME_UNSET) 0L else it }
+                ioExecutor.submit {
+                    catalog.saveLastPlayed(mediaItem, remoteArtwork, posMs, durMs)
+                }
+            }
+            if (mediaItem?.mediaId == WeBeAutoCatalog.MEDIA_ID_LIVE_WEBE) {
+                hasReceivedInBandIcy = false
+                lastInBandRawTitle = null
+                refreshLiveMetadataAsync(forceRefresh = true)
+                if (exoPlayer.isPlaying) {
+                    startLivePolling()
+                    stopProgressSaving()
+                }
+            } else {
+                hasReceivedInBandIcy = false
+                lastInBandRawTitle = null
+                liveMetadataPlayer.updateLiveMetadata(null)
+                stopLivePolling()
+                if (exoPlayer.isPlaying) {
+                    startProgressSaving()
+                }
+            }
+        }
+
+        override fun onMetadata(metadata: Metadata) {
+            if (!liveMetadataPlayer.isPlayingLiveStream()) return
+            for (i in 0 until metadata.length()) {
+                val rawTitle = when (val entry = metadata.get(i)) {
+                    is IcyInfo -> entry.title?.trim().orEmpty()
+                    is TextInformationFrame -> {
+                        if (entry.id == "TIT2") entry.values.firstOrNull()?.trim().orEmpty() else ""
+                    }
+                    else -> ""
+                }
+                if (rawTitle.isEmpty() || rawTitle.equals("WeBe Radio", ignoreCase = true)) {
+                    continue
+                }
+                if (rawTitle == lastInBandRawTitle) {
+                    continue
+                }
+                lastInBandRawTitle = rawTitle
+                hasReceivedInBandIcy = true
+                ioExecutor.submit {
+                    try {
+                        val info = catalog.buildLiveTrackInfoFromIcyTitle(rawTitle) ?: return@submit
+                        val mediaMetadata = catalog.buildLiveMediaMetadata(info)
+                        liveMetadataPlayer.updateLiveMetadata(mediaMetadata)
+                    } catch (_: Exception) {
+                        // Keep existing metadata if cover enrichment fails.
+                    }
+                }
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) {
+                val item = exoPlayer.currentMediaItem
+                if (item != null && item.mediaId.startsWith(WeBeAutoCatalog.PREFIX_EPISODE)) {
+                    val slug = item.mediaId.removePrefix(WeBeAutoCatalog.PREFIX_EPISODE)
+                    val durMs = exoPlayer.duration.let { if (it == C.TIME_UNSET) 0L else it }
+                    val finalPos = if (durMs > 0L) durMs else exoPlayer.currentPosition
+                    ioExecutor.submit {
+                        catalog.saveEpisodePosition(slug, finalPos, durMs)
+                    }
+                }
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            if (liveMetadataPlayer.isPlayingLiveStream() && liveRetryCount < MAX_LIVE_RETRIES) {
+                liveRetryCount++
+                mainHandler.postDelayed({
+                    if (mediaLibrarySession != null && liveMetadataPlayer.isPlayingLiveStream()) {
+                        exoPlayer.prepare()
+                        exoPlayer.play()
+                    }
+                }, LIVE_RETRY_DELAY_MS)
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        catalog = WeBeAutoCatalog(applicationContext)
+
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(USER_AGENT)
+            .setDefaultRequestProperties(mapOf("Icy-MetaData" to "1"))
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(15_000)
+            .setAllowCrossProtocolRedirects(true)
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        exoPlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setSeekBackIncrementMs(15_000L)
+            .setSeekForwardIncrementMs(30_000L)
+            .build()
+
+        liveMetadataPlayer = WeBeLiveMetadataPlayer(exoPlayer)
+        exoPlayer.addListener(playerListener)
+
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId(NOTIFICATION_CHANNEL_ID)
+            .setChannelName(R.string.webe_auto_notification_channel)
+            .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_auto_notification)
+            }
+        setMediaNotificationProvider(notificationProvider)
+
+        val sessionBuilder = MediaLibrarySession.Builder(
+            this,
+            liveMetadataPlayer,
+            WeBeLibraryCallback()
+        )
+            .setId(SESSION_ID)
+            .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader(this)))
+
+        buildLaunchPendingIntent()?.let { pendingIntent ->
+            sessionBuilder.setSessionActivity(pendingIntent)
+        }
+
+        mediaLibrarySession = sessionBuilder.build()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
+        return mediaLibrarySession
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!isPlaybackOngoing) {
+            pauseAllPlayersAndStopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        saveCurrentEpisodePositionOnMain()
+        stopLivePolling()
+        stopProgressSaving()
+        mainHandler.removeCallbacksAndMessages(null)
+        exoPlayer.removeListener(playerListener)
+        mediaLibrarySession?.release()
+        mediaLibrarySession = null
+        exoPlayer.release()
+        scheduler.shutdownNow()
+        ioExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun buildLaunchPendingIntent(): PendingIntent? {
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return null
+        return PendingIntent.getActivity(
+            this,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun startLivePolling() {
+        if (livePollFuture != null && !livePollFuture!!.isCancelled) return
+        livePollFuture = scheduler.scheduleAtFixedRate(
+            { refreshLiveMetadataAsync(forceRefresh = true) },
+            0L,
+            LIVE_POLL_INTERVAL_SECONDS,
+            TimeUnit.SECONDS
+        )
+    }
+
+    private fun stopLivePolling() {
+        livePollFuture?.cancel(false)
+        livePollFuture = null
+    }
+
+    private fun startProgressSaving() {
+        if (progressSaveFuture != null && !progressSaveFuture!!.isCancelled) return
+        progressSaveFuture = scheduler.scheduleAtFixedRate(
+            { mainHandler.post { saveCurrentEpisodePositionOnMain() } },
+            PROGRESS_SAVE_INTERVAL_SECONDS,
+            PROGRESS_SAVE_INTERVAL_SECONDS,
+            TimeUnit.SECONDS
+        )
+    }
+
+    private fun stopProgressSaving() {
+        progressSaveFuture?.cancel(false)
+        progressSaveFuture = null
+    }
+
+    private fun refreshLiveMetadataAsync(forceRefresh: Boolean) {
+        try {
+            if (hasReceivedInBandIcy) {
+                catalog.prefetchCoverForLiveStatus()
+                return
+            }
+            val info = catalog.fetchLiveTrackInfo(forceRefresh = forceRefresh)
+            val metadata = catalog.buildLiveMediaMetadata(info)
+            liveMetadataPlayer.updateLiveMetadata(metadata)
+        } catch (_: Exception) {
+            // Keep existing metadata if Icecast/iTunes is temporarily unreachable.
+        }
+    }
+
+    private fun saveCurrentEpisodePositionOnMain() {
+        val currentItem = exoPlayer.currentMediaItem ?: return
+        val mediaId = currentItem.mediaId
+        if (!mediaId.startsWith(WeBeAutoCatalog.PREFIX_EPISODE)) return
+        val slug = mediaId.removePrefix(WeBeAutoCatalog.PREFIX_EPISODE)
+        val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val durMs = exoPlayer.duration.let { if (it == C.TIME_UNSET) 0L else it }
+        ioExecutor.submit {
+            catalog.saveEpisodePosition(slug, posMs, durMs)
+        }
+    }
+
+    private inner class WeBeLibraryCallback : MediaLibrarySession.Callback {
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val isRecent = params?.isRecent == true
+            val rootItem = catalog.buildRootItem(isRecent)
+            val extras = Bundle().apply {
+                putInt(
+                    MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE,
+                    MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+                )
+                putInt(
+                    MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE,
+                    MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+                )
+                putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT, true)
+                putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV, true)
+            }
+            val rootParams = LibraryParams.Builder()
+                .setRecent(isRecent)
+                .setOffline(false)
+                .setSuggested(params?.isSuggested == true)
+                .setExtras(extras)
+                .build()
+            return Futures.immediateFuture(LibraryResult.ofItem(rootItem, rootParams))
+        }
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            return ioExecutor.submit(Callable {
+                val children = catalog.getChildren(parentId)
+                    ?: return@Callable LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                LibraryResult.ofItemList(paginate(children, page, pageSize), params)
+            })
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            return ioExecutor.submit(Callable {
+                val item = catalog.getItem(mediaId)
+                    ?: return@Callable LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                LibraryResult.ofItem(item, null)
+            })
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<Void>> {
+            return ioExecutor.submit(Callable {
+                val results = catalog.search(query)
+                searchResultsCache[query] = results
+                session.notifySearchResultChanged(browser, query, results.size, params)
+                LibraryResult.ofVoid(params)
+            })
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            return ioExecutor.submit(Callable {
+                val results = searchResultsCache[query] ?: catalog.search(query).also {
+                    searchResultsCache[query] = it
+                }
+                LibraryResult.ofItemList(paginate(results, page, pageSize), params)
+            })
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>
+        ): ListenableFuture<List<MediaItem>> {
+            return ioExecutor.submit(Callable {
+                catalog.resolveMediaItems(mediaItems)
+            })
+        }
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            return ioExecutor.submit(Callable {
+                catalog.resolvePlayableQueue(mediaItems, startIndex, startPositionMs)
+            })
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            return ioExecutor.submit(Callable {
+                catalog.getPlaybackResumptionItems()
+            })
+        }
+
+        private fun paginate(
+            items: List<MediaItem>,
+            page: Int,
+            pageSize: Int
+        ): ImmutableList<MediaItem> {
+            if (items.isEmpty() || page < 0 || pageSize <= 0) {
+                return ImmutableList.of()
+            }
+            val start = (page.toLong() * pageSize.toLong()).coerceAtMost(items.size.toLong()).toInt()
+            if (start >= items.size) {
+                return ImmutableList.of()
+            }
+            val end = (start.toLong() + pageSize.toLong()).coerceAtMost(items.size.toLong()).toInt()
+            return ImmutableList.copyOf(items.subList(start, end))
+        }
+    }
+
+    companion object {
+        private const val SESSION_ID = "WeBeAutoMediaSession"
+        private const val NOTIFICATION_CHANNEL_ID = "webe_auto_playback_channel"
+        private const val USER_AGENT = "WeBeRadioApp/1.0 (AndroidAuto)"
+        private const val LIVE_POLL_INTERVAL_SECONDS = 15L
+        private const val PROGRESS_SAVE_INTERVAL_SECONDS = 10L
+        private const val LIVE_RETRY_DELAY_MS = 3_000L
+        private const val MAX_LIVE_RETRIES = 2
+    }
+}
