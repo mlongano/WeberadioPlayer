@@ -53,6 +53,9 @@ function normalizeModel(payload) {
   if (payload?.model === 'post' || payload?.uid === 'api::post.post') {
     return 'post';
   }
+  if (payload?.model === 'live-alert' || payload?.uid === 'api::live-alert.live-alert') {
+    return 'live-alert';
+  }
   return null;
 }
 
@@ -112,6 +115,28 @@ export async function resolveStrapiWebhookNotification(
       data: {
         type: 'episode',
         slug,
+      },
+    };
+  }
+
+  if (model === 'live-alert') {
+    const title =
+      (typeof entry.title === 'string' && entry.title.trim()) ||
+      'Diretta speciale · WeBe Radio';
+    const body =
+      (typeof entry.message === 'string' && entry.message.trim()) ||
+      (typeof entry.body === 'string' && entry.body.trim()) ||
+      'Siamo in diretta su WeBe Radio!';
+
+    return {
+      eventKey,
+      model,
+      topic: 'live',
+      schoolSlugs: [],
+      title,
+      body,
+      data: {
+        type: 'live',
       },
     };
   }

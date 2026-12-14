@@ -225,6 +225,63 @@ test('resolveStrapiWebhookNotification ignores podcast.schools and uses only epi
   assert.equal(enrichedResult.title, 'Nuovo episodio · Liceo Maffei');
 });
 
+test('resolveStrapiWebhookNotification maps live-alert publish events to topic live', async () => {
+  const liveNotification = await resolveStrapiWebhookNotification({
+    event: 'entry.publish',
+    uid: 'api::live-alert.live-alert',
+    model: 'live-alert',
+    entry: {
+      documentId: 'live-doc-1',
+      title: 'Assemblea in diretta',
+      message: 'Seguici ora!',
+      publishedAt: '2026-12-14T08:00:00Z',
+    },
+  });
+
+  assert.deepEqual(liveNotification, {
+    eventKey: 'live-alert:live-doc-1',
+    model: 'live-alert',
+    topic: 'live',
+    schoolSlugs: [],
+    title: 'Assemblea in diretta',
+    body: 'Seguici ora!',
+    data: { type: 'live' },
+  });
+
+  const fallbackLive = await resolveStrapiWebhookNotification({
+    event: 'entry.publish',
+    model: 'live-alert',
+    entry: {
+      id: 42,
+      title: '  ',
+      message: '',
+      publishedAt: '2026-12-14T08:00:00Z',
+    },
+  });
+  assert.equal(fallbackLive.eventKey, 'live-alert:42');
+  assert.equal(fallbackLive.topic, 'live');
+  assert.equal(fallbackLive.title, 'Diretta speciale · WeBe Radio');
+  assert.equal(fallbackLive.body, 'Siamo in diretta su WeBe Radio!');
+  assert.deepEqual(fallbackLive.data, { type: 'live' });
+
+  assert.equal(
+    await resolveStrapiWebhookNotification({
+      event: 'entry.create',
+      model: 'live-alert',
+      entry: { id: 43, title: 'Draft', message: 'Draft' },
+    }),
+    null,
+  );
+  assert.equal(
+    await resolveStrapiWebhookNotification({
+      event: 'entry.publish',
+      model: 'live-alert',
+      entry: { id: 44, title: 'Unpublished', message: 'Nope', publishedAt: null },
+    }),
+    null,
+  );
+});
+
 test('HTTP server validates auth, registers devices, deduplicates webhooks, handles dry-run, and prunes dead tokens', async () => {
   const db = new PushDatabase(':memory:');
   const sentCalls = [];

@@ -3,7 +3,7 @@
 Microservizio Docker self-hosted per le notifiche push opt-in di **WeBe Radio**:
 - riceve la registrazione dei token nativi FCM (Android) e APNs (iOS) da `https://api.webe.radio/push/v1/devices`;
 - salva token e preferenze utente in SQLite (`/data/push.db`) senza account né tracking esterni;
-- riceve in locale i webhook `entry.publish` di Strapi (`episode` e `post`) su `http://127.0.0.1:4100/webhooks/strapi`;
+- riceve in locale i webhook `entry.publish` di Strapi (`episode`, `post` e `live-alert` / *Notifica Diretta*) su `http://127.0.0.1:4100/webhooks/strapi`;
 - invia direttamente verso **FCM HTTP v1** e **APNs HTTP/2**, ripulendo automaticamente i token scaduti/disinstallati.
 
 ## Configurazione iniziale credenziali (una tantum)
@@ -21,6 +21,8 @@ Microservizio Docker self-hosted per le notifiche push opt-in di **WeBe Radio**:
    ```
 
 ## Invio manuale di un avviso live
+
+Le notifiche live (`topic: live`) possono essere inviate direttamente da **Strapi Admin** (*Content Manager → Notifica Diretta → Publish*) oppure manualmente da riga di comando:
 
 ```bash
 ./scripts/send-live-alert.sh --dry-run "WeBe Radio Live" "Speciale Assemblea d'Istituto in diretta!"
