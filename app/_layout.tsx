@@ -11,6 +11,7 @@ import { MD3DarkTheme, MD3LightTheme, Provider as PaperProvider } from 'react-na
 import { episodeFetchFirst, flattenEpisode } from '../src/api/fetch';
 import { audioManager } from '../src/services/AudioManager';
 import { episodeStorageService } from '../src/services/EpisodeStorageService';
+import { icecastMetadataService } from '../src/services/IcecastMetadataService';
 import { notificationService } from '../src/services/NotificationService';
 
 export {
@@ -51,9 +52,15 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
+    if (!loaded) return;
     return notificationService.subscribeResponses((target) => {
       if (target.type === 'live') {
+        if (router.canDismiss()) {
+          router.dismissAll();
+        }
         router.navigate('/(tabs)');
+        void audioManager.clearNonRadioSource();
+        void icecastMetadataService.fetchNowPlaying().catch(() => {});
         return;
       }
       if (target.type === 'news') {
@@ -93,7 +100,7 @@ export default function RootLayout() {
           });
       }
     });
-  }, [router]);
+  }, [loaded, router]);
 
   // Expo Router uses Error Boundaries to catch errors in the navigation tree.
   useEffect(() => {

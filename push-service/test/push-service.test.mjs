@@ -434,6 +434,7 @@ test('FCM and APNs providers exchange/sign tokens and map invalidToken on UNREGI
     writeFileSync(p8Path, ec.privateKey);
 
     let apnsCall = 0;
+    const sentBodies = [];
     const fakeHttp2 = {
       connect() {
         const session = new EventEmitter();
@@ -448,7 +449,10 @@ test('FCM and APNs providers exchange/sign tokens and map invalidToken on UNREGI
           const req = new EventEmitter();
           req.setTimeout = () => {};
           req.close = () => {};
-          req.end = () => {
+          req.end = (rawBody) => {
+            if (typeof rawBody === 'string' && callNum === 1) {
+              sentBodies.push(JSON.parse(rawBody));
+            }
             queueMicrotask(() => {
               if (callNum === 1) {
                 req.emit('response', { ':status': 200 });
@@ -475,6 +479,10 @@ test('FCM and APNs providers exchange/sign tokens and map invalidToken on UNREGI
     });
     assert.equal(apns.isConfigured(), true);
     assert.deepEqual(await apns.send('ios1', { title: 'Hi', body: 'World', data: { type: 'live' } }), { ok: true });
+    assert.equal(sentBodies.length, 1);
+    assert.equal(sentBodies[0].aps.alert.title, 'Hi');
+    assert.equal(sentBodies[0].type, 'live');
+    assert.deepEqual(sentBodies[0].body, { type: 'live' });
     const apnsDead = await apns.send('ios2', { title: 'Hi', body: 'World' });
     assert.equal(apnsDead.ok, false);
     assert.equal(apnsDead.invalidToken, true);

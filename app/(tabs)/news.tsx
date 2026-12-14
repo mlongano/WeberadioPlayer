@@ -130,7 +130,7 @@ const NewsScreen: React.FC = () => {
         />
         <View style={styles.heroBannerText}>
           <Text style={styles.heroBannerTitle}>Notizie da WeBe Radio</Text>
-          <Text style={styles.heroBannerSub}>Eventi, contest e novità dalla rete</Text>
+          <Text style={styles.heroBannerSub}>Novità, eventi e aggiornamenti dalla rete</Text>
         </View>
       </View>
     );

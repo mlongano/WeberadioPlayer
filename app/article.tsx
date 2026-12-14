@@ -21,6 +21,7 @@ import {
   formatPostDate,
   getCachedPost,
   getPostWebUrl,
+  normalizeArticleMarkdown,
   resolvePostImageUrl,
 } from '@/src/utils/articleHelpers';
 
@@ -98,6 +99,10 @@ const ArticleContent: React.FC = () => {
   const tags = useMemo(
     () => (post?.tags ?? []).filter((tag) => Boolean(tag?.name?.trim())),
     [post?.tags],
+  );
+  const articleMarkdown = useMemo(
+    () => normalizeArticleMarkdown(post?.article),
+    [post?.article],
   );
 
   const handleShare = useCallback(async () => {
@@ -399,7 +404,7 @@ const ArticleContent: React.FC = () => {
       <View style={styles.divider} />
 
       <Markdown style={markdownStyle} onLinkPress={handleLinkPress}>
-        {post.article ?? ''}
+        {articleMarkdown}
       </Markdown>
     </ScrollView>
   );

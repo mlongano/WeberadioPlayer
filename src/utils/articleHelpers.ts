@@ -79,6 +79,88 @@ export function getPostWebUrl(slug?: string | null): string {
   return trimmed ? `https://webe.radio/posts/${trimmed}` : 'https://webe.radio';
 }
 
+const HTML_ENTITY_MAP: Record<string, string> = {
+  '&nbsp;': ' ',
+  '&amp;': '&',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&apos;': "'",
+  '&lt;': '<',
+  '&gt;': '>',
+};
+
+function extractVideoSrc(blockHtml: string, innerHtml: string): string {
+  const sourceMatch =
+    innerHtml.match(/<source\b[^>]*src=(?:"([^"]+)"|'([^']+)')/i) ??
+    blockHtml.match(/<video\b[^>]*src=(?:"([^"]+)"|'([^']+)')/i);
+  return (sourceMatch?.[1] || sourceMatch?.[2] || '').trim();
+}
+
+/**
+ * Normalize mixed Markdown + inline HTML returned by Strapi posts so
+ * `react-native-markdown-display` renders clickable links and clean paragraphs
+ * without raw tags or HTML comments.
+ */
+export function normalizeArticleMarkdown(raw?: string | null): string {
+  if (!raw) {
+    return '';
+  }
+
+  let text = raw.replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
+
+  const videoUrls: string[] = [];
+  text = text.replace(
+    /<video\b[^>]*>([\s\S]*?)<\/video>/gi,
+    (fullMatch, inner: string) => {
+      const idx = videoUrls.length;
+      videoUrls.push(extractVideoSrc(fullMatch, inner));
+      return `\u0000VIDEO_${idx}\u0000`;
+    },
+  );
+
+  for (let i = 0; i < videoUrls.length; i += 1) {
+    const token = `\u0000VIDEO_${i}\u0000`;
+    const src = videoUrls[i];
+    const withoutToken = text.replace(token, '');
+    const replacement =
+      src && !withoutToken.includes(src) ? `\n\n[Guarda il video](${src})\n\n` : '';
+    text = text.replace(token, replacement);
+  }
+
+  text = text.replace(
+    /<a\b[^>]*href=(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]*?)<\/a>/gi,
+    (_fullMatch, dq: string | undefined, sq: string | undefined, inner: string) => {
+      const href = (dq || sq || '').trim();
+      const label = inner.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+      const displayLabel = label || href;
+      return href ? `[${displayLabel}](${href})` : displayLabel;
+    },
+  );
+
+  text = text
+    .replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, (_m, inner: string) => {
+      const trimmed = inner.trim();
+      return trimmed ? `**${trimmed}**` : '';
+    })
+    .replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, (_m, inner: string) => {
+      const trimmed = inner.trim();
+      return trimmed ? `*${trimmed}*` : '';
+    })
+    .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_m, inner: string) => `\n- ${inner.trim()}\n`)
+    .replace(/<br\s*\/?>/gi, '\n\n')
+    .replace(/<\/?(?:div|p|ul|ol|section|article|header|footer|h[1-6])\b[^>]*>/gi, '\n\n')
+    .replace(/<\/?(?!(?:https?:|mailto:))[a-z][a-z0-9-]*(?:\s[^>]*)?\/?>/gi, '')
+    .replace(
+      /&(?:nbsp|amp|quot|#39|apos|lt|gt);/gi,
+      (entity) => HTML_ENTITY_MAP[entity.toLowerCase()] ?? entity,
+    )
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return text;
+}
+
 export function cachePost(post: PostQuery): void {
   const key = post.slug?.trim();
   if (key) {

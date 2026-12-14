@@ -663,6 +663,41 @@ export class AudioManager {
     }
   }
 
+  /**
+   * Reset an active or paused podcast/episode source back to the live-radio
+   * Home state without starting unexpected audio playback.
+   */
+  async clearNonRadioSource(): Promise<void> {
+    if (!this.state.currentSource || isRadioSource(this.state.currentSource)) {
+      return;
+    }
+
+    this.clearPendingPlay();
+    this.clearReconnectTimers();
+    this.reconnectAttempts = 0;
+    this.pendingInitialSeek = null;
+    this.persistCurrentPodcastProgress(true);
+    this.lastPersistedUrl = null;
+    this.lastPersistedTime = 0;
+    this.loadedSourceId = null;
+
+    this.state = {
+      ...this.state,
+      isPlaying: false,
+      isBuffering: false,
+      currentSource: null,
+      currentTime: 0,
+      duration: 0,
+    };
+    this.emitChange();
+
+    try {
+      await this.getEngine().stop(false);
+    } catch (error) {
+      if (__DEV__) console.log('Error clearing non-radio source:', error);
+    }
+  }
+
   async togglePlay(): Promise<void> {
     if (this.state.isPlaying) {
       await this.stop();

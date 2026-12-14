@@ -1,5 +1,6 @@
 import { KeyValueStorage } from '../EpisodeStorageService';
 import {
+  extractNotificationResponseData,
   NativeNotificationAdapter,
   NOTIFICATION_PREFS_STORAGE_KEY,
   NotificationService,
@@ -62,6 +63,49 @@ describe('parseNotificationTarget', () => {
     expect(parseNotificationTarget({})).toBeNull();
     expect(parseNotificationTarget({ type: 'episode', slug: '' })).toBeNull();
     expect(parseNotificationTarget({ type: 'unknown' })).toBeNull();
+  });
+});
+
+describe('extractNotificationResponseData', () => {
+  it('prefers content.data when it contains a valid target', () => {
+    const response = {
+      notification: {
+        request: {
+          content: { data: { type: 'news', slug: 'voci-di-pace' } },
+          trigger: { payload: { type: 'live' } },
+        },
+      },
+    };
+    expect(extractNotificationResponseData(response)).toEqual({
+      type: 'news',
+      slug: 'voci-di-pace',
+    });
+  });
+
+  it('falls back to trigger.payload when iOS APNs content.data is missing or empty', () => {
+    const episodeFallback = {
+      notification: {
+        request: {
+          content: { data: null },
+          trigger: { payload: { aps: { alert: {} }, type: 'episode', slug: 'ep-1' } },
+        },
+      },
+    };
+    expect(extractNotificationResponseData(episodeFallback)).toEqual({
+      aps: { alert: {} },
+      type: 'episode',
+      slug: 'ep-1',
+    });
+
+    const liveFallback = {
+      notification: {
+        request: {
+          content: {},
+          trigger: { payload: { type: 'live' } },
+        },
+      },
+    };
+    expect(extractNotificationResponseData(liveFallback)).toEqual({ type: 'live' });
   });
 });
 

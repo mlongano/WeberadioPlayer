@@ -901,4 +901,26 @@ describe('AudioManager', () => {
     expect(engine.loadAndPlay).toHaveBeenCalledTimes(3);
     expect(engine.loadAndPlay.mock.calls[2][0].url).toMatch(/^https:\/\/stream\.webe\.radio\/live\?_r=\d+$/);
   });
+
+  it('clears a podcast source via clearNonRadioSource without clearing live radio', async () => {
+    const { engine } = createMockEngine();
+    const { service } = createMockMetadataService();
+    const manager = new AudioManager(engine, service, { debounceMs: 0 });
+
+    await manager.playPodcast(podcastSource);
+    await manager.stop();
+    expect(manager.getSnapshot().currentSource?.id).toBe(podcastSource.id);
+
+    await manager.clearNonRadioSource();
+    expect(manager.getSnapshot().currentSource).toBeNull();
+    expect(manager.getSnapshot().isPlaying).toBe(false);
+    expect(manager.getSnapshot().currentTime).toBe(0);
+    expect(engine.stop).toHaveBeenCalledWith(false);
+
+    // Calling clearNonRadioSource while playing live radio leaves radio untouched
+    await manager.playRadio(radioSource);
+    await manager.clearNonRadioSource();
+    expect(manager.getSnapshot().currentSource?.type).toBe('radio');
+    expect(manager.getSnapshot().isPlaying).toBe(true);
+  });
 });

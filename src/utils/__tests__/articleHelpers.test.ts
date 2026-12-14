@@ -9,6 +9,7 @@ import {
   getArticlePreview,
   getCachedPost,
   getPostWebUrl,
+  normalizeArticleMarkdown,
   resolvePostImageUrl,
 } from '../articleHelpers';
 
@@ -154,5 +155,70 @@ describe('post cache helpers', () => {
 
     clearPostCache();
     expect(getCachedPost(post.slug)).toBeNull();
+  });
+});
+
+describe('normalizeArticleMarkdown', () => {
+  it('converts mixed HTML link lists and strips wrapper divs and comments', () => {
+    const raw = [
+      'Il contest "Voci di Pace" continua.',
+      '',
+      '[1] <a href="https://www.ufficiostampa.provincia.tn.it/Comunicati/Al-via">https://www.ufficiostampa.provincia.tn.it</a></div><div>[2] <a href="https://www.vitatrentina.it/2026/09/14/art">https://www.vitatrentina.it</a></div><div>[3] <a href=\'https://www.marconirovereto.it/post\'>Marconi &amp; Web</a></div><p><!--TgQPHd|||[]--></p></div><div data-sfc-root="ep"><!--TgQPHd|||[]--></div>',
+    ].join('\n');
+
+    const normalized = normalizeArticleMarkdown(raw);
+    expect(normalized).toContain(
+      '[1] [https://www.ufficiostampa.provincia.tn.it](https://www.ufficiostampa.provincia.tn.it/Comunicati/Al-via)',
+    );
+    expect(normalized).toContain(
+      '[2] [https://www.vitatrentina.it](https://www.vitatrentina.it/2026/09/14/art)',
+    );
+    expect(normalized).toContain('[3] [Marconi & Web](https://www.marconirovereto.it/post)');
+    expect(normalized).toContain('\n\n[2] ');
+    expect(normalized).toContain('\n\n[3] ');
+    expect(normalized).not.toMatch(/<\/?(?:div|p|a)\b|<!--/i);
+  });
+
+  it('strips video blocks without duplicating existing link and converts standalone video to a link', () => {
+    const withExistingLink = [
+      '# Presentazione video',
+      '',
+      '<video controls width="560"> <source src="/uploads/webe_Radio_Presentation_979a3a8a17.mp4"></video>',
+      '',
+      '[Presentazione Webe Radio 2023](/uploads/webe_Radio_Presentation_979a3a8a17.mp4)',
+    ].join('\n');
+
+    const cleaned = normalizeArticleMarkdown(withExistingLink);
+    expect(cleaned).not.toContain('<video');
+    expect(cleaned).not.toContain('[Guarda il video]');
+    expect(cleaned).toContain(
+      '[Presentazione Webe Radio 2023](/uploads/webe_Radio_Presentation_979a3a8a17.mp4)',
+    );
+
+    const standaloneVideo =
+      'Introduzione\n\n<video controls><source src="/uploads/demo.mp4"></video>';
+    expect(normalizeArticleMarkdown(standaloneVideo)).toBe(
+      'Introduzione\n\n[Guarda il video](/uploads/demo.mp4)',
+    );
+  });
+
+  it('preserves standard Markdown syntax and autolinks', () => {
+    const md = [
+      '## Titolo',
+      '',
+      '- **Voce**: dettaglio & <https://webe.radio>',
+      '',
+      'Testo finale con <strong>HTML inline</strong> e <em>enfasi</em>.',
+    ].join('\n');
+
+    expect(normalizeArticleMarkdown(md)).toBe(
+      [
+        '## Titolo',
+        '',
+        '- **Voce**: dettaglio & <https://webe.radio>',
+        '',
+        'Testo finale con **HTML inline** e *enfasi*.',
+      ].join('\n'),
+    );
   });
 });

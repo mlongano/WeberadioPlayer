@@ -111,6 +111,10 @@ export function createApnsProvider({
         return { ok: false, invalidToken: false, unconfigured: true, error: 'APNs not configured' };
       }
 
+      const customData =
+        payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)
+          ? payload.data
+          : null;
       const body = JSON.stringify({
         aps: {
           alert: {
@@ -119,7 +123,7 @@ export function createApnsProvider({
           },
           sound: 'default',
         },
-        ...(payload.data && typeof payload.data === 'object' ? payload.data : {}),
+        ...(customData ? { ...customData, body: customData } : {}),
       });
 
       return new Promise((resolve) => {

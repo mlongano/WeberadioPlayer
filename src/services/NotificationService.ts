@@ -116,6 +116,33 @@ export function parseNotificationTarget(data: unknown): NotificationTapTarget | 
   return null;
 }
 
+/**
+ * Extract the notification payload from an Expo NotificationResponse, falling back
+ * to `trigger.payload` on iOS remote notifications when `content.data` omits custom keys.
+ */
+export function extractNotificationResponseData(response: unknown): unknown {
+  if (!isPlainRecord(response)) return undefined;
+  const notification = isPlainRecord(response.notification)
+    ? response.notification
+    : null;
+  const request =
+    notification && isPlainRecord(notification.request) ? notification.request : null;
+  const content =
+    request && isPlainRecord(request.content) ? request.content : null;
+  const contentData = content?.data;
+  if (parseNotificationTarget(contentData)) {
+    return contentData;
+  }
+
+  const trigger = request && isPlainRecord(request.trigger) ? request.trigger : null;
+  const triggerPayload = trigger?.payload;
+  if (parseNotificationTarget(triggerPayload)) {
+    return triggerPayload;
+  }
+
+  return contentData ?? triggerPayload;
+}
+
 function mapExpoPermissionStatus(
   settings: { status?: string; granted?: boolean; ios?: { status?: number } },
   provisionalStatusValue?: number,
@@ -230,7 +257,7 @@ function createDefaultNativeAdapter(): NativeNotificationAdapter {
         const { Notifications } = loadModules();
         const subscription = Notifications.addNotificationResponseReceivedListener(
           (response) => {
-            onData(response?.notification?.request?.content?.data);
+            onData(extractNotificationResponseData(response));
           },
         );
 
@@ -239,7 +266,7 @@ function createDefaultNativeAdapter(): NativeNotificationAdapter {
             const id = response?.notification?.request?.identifier;
             if (id && id !== handledInitialResponseId) {
               handledInitialResponseId = id;
-              onData(response?.notification?.request?.content?.data);
+              onData(extractNotificationResponseData(response));
             }
           })
           .catch(() => {});

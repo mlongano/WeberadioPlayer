@@ -221,10 +221,10 @@ export default function NotificationsScreen() {
           <View style={styles.switchRow}>
             <View style={styles.switchTextWrap}>
               <Text variant="bodyLarge" style={styles.switchTitle}>
-                Notizie e contest
+                Notizie
               </Text>
               <Text variant="bodySmall" style={styles.switchSub}>
-                Eventi, contest e novità dalla rete WeBe Radio
+                Novità, eventi e aggiornamenti dalla rete WeBe Radio
               </Text>
             </View>
             <Switch
@@ -233,7 +233,7 @@ export default function NotificationsScreen() {
               onValueChange={() => {
                 void toggleTopic('news');
               }}
-              accessibilityLabel="Notifiche notizie e contest"
+              accessibilityLabel="Notifiche notizie"
             />
           </View>
 
