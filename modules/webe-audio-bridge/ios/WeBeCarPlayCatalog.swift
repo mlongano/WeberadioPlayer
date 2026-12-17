@@ -80,7 +80,8 @@ final class WeBeCarPlayCatalog {
       "?pagination%5Bpage%5D=1&pagination%5BpageSize%5D=50&sort%5B0%5D=date%3Adesc" +
       "&fields%5B0%5D=title&fields%5B1%5D=slug&fields%5B2%5D=description" +
       "&populate%5Bcover%5D%5Bfields%5D%5B0%5D=url" +
-      "&populate%5Bschools%5D%5Bfields%5D%5B0%5D=name&populate%5Bschools%5D%5Bfields%5D%5B1%5D=short_name"
+      "&populate%5Bschools%5D%5Bfields%5D%5B0%5D=name&populate%5Bschools%5D%5Bfields%5D%5B1%5D=short_name" +
+      "&filters%5Bepisodes%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true"
 
     guard let url = URL(string: urlString) else {
       completion([])
@@ -115,7 +116,8 @@ final class WeBeCarPlayCatalog {
     let urlString = "\(WeBeCarPlayParser.defaultStrapiBaseUrl)/api/schools" +
       "?pagination%5Bpage%5D=1&pagination%5BpageSize%5D=50&sort%5B0%5D=name%3Aasc" +
       "&fields%5B0%5D=name&fields%5B1%5D=short_name&fields%5B2%5D=slug" +
-      "&populate%5Blogo%5D%5Bfields%5D%5B0%5D=url"
+      "&populate%5Blogo%5D%5Bfields%5D%5B0%5D=url" +
+      "&filters%5Bepisodes%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true"
 
     guard let url = URL(string: urlString) else {
       completion([])
@@ -356,7 +358,8 @@ final class WeBeCarPlayCatalog {
       "&populate%5Baudio%5D%5Bfields%5D%5B0%5D=url" +
       "&populate%5Bpodcast%5D%5Bfields%5D%5B0%5D=title&populate%5Bpodcast%5D%5Bfields%5D%5B1%5D=slug" +
       "&populate%5Bpodcast%5D%5Bpopulate%5D%5Bcover%5D%5Bfields%5D%5B0%5D=url" +
-      "&populate%5Bschools%5D%5Bfields%5D%5B0%5D=name&populate%5Bschools%5D%5Bfields%5D%5B1%5D=short_name"
+      "&populate%5Bschools%5D%5Bfields%5D%5B0%5D=name&populate%5Bschools%5D%5Bfields%5D%5B1%5D=short_name" +
+      "&filters%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true"
     let full = extraFilter.map { "\(base)&\($0)" } ?? base
     return URL(string: full)
   }

@@ -54,12 +54,25 @@ enum WeBeCarPlayParser {
     let trimmed = (rawUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
     let lower = trimmed.lowercased()
+    let candidate: String
     if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
-      return trimmed
+      candidate = trimmed
+    } else {
+      let normalizedBase = baseUrl
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+      let normalizedPath = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+      guard !normalizedPath.isEmpty else { return nil }
+      candidate = "\(normalizedBase)/\(normalizedPath)"
     }
-    let normalizedBase = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    let normalizedPath = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    return "\(normalizedBase)/\(normalizedPath)"
+    guard let parsed = URL(string: candidate),
+          let scheme = parsed.scheme?.lowercased(),
+          scheme == "http" || scheme == "https",
+          let host = parsed.host,
+          !host.isEmpty else {
+      return nil
+    }
+    return candidate
   }
 
   static func isRasterImageUrl(_ urlString: String?) -> Bool {

@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const { applyEntitlementsPatch, applyInfoPlistPatch } = require('../withCarPlay');
 
 describe('withCarPlay config plugin', () => {
@@ -65,6 +67,37 @@ describe('withCarPlay config plugin', () => {
         twice.UIApplicationSceneManifest.UISceneConfigurations
           .CPTemplateApplicationSceneSessionRoleApplication
       ).toHaveLength(1);
+    });
+  });
+
+  describe('native CarPlay Swift catalog & parser resilience', () => {
+    const iosBridgeRoot = path.resolve(
+      __dirname,
+      '..',
+      '..',
+      'modules',
+      'webe-audio-bridge',
+      'ios'
+    );
+
+    it('filters unplayable podcasts, schools, and episodes upstream in WeBeCarPlayCatalog.swift', () => {
+      const catalogSource = fs.readFileSync(
+        path.join(iosBridgeRoot, 'WeBeCarPlayCatalog.swift'),
+        'utf8'
+      );
+      const podcastAndSchoolMatches =
+        catalogSource.match(/filters%5Bepisodes%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true/g) ?? [];
+      expect(podcastAndSchoolMatches.length).toBeGreaterThanOrEqual(2);
+      expect(catalogSource).toContain('filters%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true');
+    });
+
+    it('validates normalized path and URL host in WeBeCarPlayModels.swift', () => {
+      const modelsSource = fs.readFileSync(
+        path.join(iosBridgeRoot, 'WeBeCarPlayModels.swift'),
+        'utf8'
+      );
+      expect(modelsSource).toContain('guard !normalizedPath.isEmpty else { return nil }');
+      expect(modelsSource).toContain('let host = parsed.host');
     });
   });
 });
