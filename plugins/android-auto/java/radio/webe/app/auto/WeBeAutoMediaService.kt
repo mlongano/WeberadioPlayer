@@ -305,7 +305,9 @@ class WeBeAutoMediaService : MediaLibraryService() {
                 val info = catalog.fetchLiveTrackInfo(forceRefresh = forceRefresh)
                 val metadata = catalog.buildLiveMediaMetadata(info)
                 liveMetadataPlayer.updateLiveMetadata(metadata)
-                enrichLiveCoverInBackground(info)
+                if (info != null) {
+                    enrichLiveCoverInBackground(info)
+                }
             } catch (_: Exception) {
                 // Keep existing metadata if Icecast/iTunes is temporarily unreachable.
             }
