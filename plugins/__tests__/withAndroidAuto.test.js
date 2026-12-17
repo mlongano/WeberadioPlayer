@@ -9,6 +9,17 @@ describe('withAndroidAuto config plugin', () => {
         application: [
           {
             $: { 'android:name': '.MainApplication' },
+            activity: [
+              {
+                $: { 'android:name': '.MainActivity' },
+                'intent-filter': [
+                  {
+                    action: [{ $: { 'android:name': 'android.intent.action.MAIN' } }],
+                    category: [{ $: { 'android:name': 'android.intent.category.LAUNCHER' } }],
+                  },
+                ],
+              },
+            ],
             service: [
               {
                 $: {
@@ -67,6 +78,16 @@ describe('withAndroidAuto config plugin', () => {
       expect(provider.$['android:authorities']).toBe('${applicationId}.auto.artwork');
       expect(provider.$['android:exported']).toBe('true');
       expect(provider.$['android:grantUriPermissions']).toBe('true');
+
+      const mainActivity = app.activity.find((a) => a.$['android:name'] === '.MainActivity');
+      const searchFilters = mainActivity['intent-filter'].filter((filter) =>
+        (filter.action ?? []).some(
+          (action) => action.$['android:name'] === 'android.media.action.MEDIA_PLAY_FROM_SEARCH'
+        )
+      );
+      expect(searchFilters).toHaveLength(1);
+      const searchCategories = searchFilters[0].category.map((c) => c.$['android:name']);
+      expect(searchCategories).toContain('android.intent.category.DEFAULT');
     });
 
     it('is idempotent when applied multiple times', () => {
@@ -86,6 +107,12 @@ describe('withAndroidAuto config plugin', () => {
         )
       ).toHaveLength(1);
       expect(app.service).toHaveLength(2);
+      const searchFilters = app.activity[0]['intent-filter'].filter((filter) =>
+        (filter.action ?? []).some(
+          (action) => action.$['android:name'] === 'android.media.action.MEDIA_PLAY_FROM_SEARCH'
+        )
+      );
+      expect(searchFilters).toHaveLength(1);
     });
   });
 
@@ -114,21 +141,21 @@ dependencies {
   describe('native XML & Kotlin asset files', () => {
     const assetsRoot = path.resolve(__dirname, '..', 'android-auto');
 
-    it('ships valid automotive_app_desc.xml and all 5 vector drawables', () => {
+    it('ships valid automotive_app_desc.xml and all 5 bitmap drawables', () => {
       const carDesc = fs.readFileSync(path.join(assetsRoot, 'xml', 'automotive_app_desc.xml'), 'utf8');
       expect(carDesc).toContain('<automotiveApp>');
       expect(carDesc).toContain('<uses name="media" />');
 
       for (const file of [
-        'ic_auto_radio.xml',
-        'ic_auto_recent.xml',
-        'ic_auto_podcasts.xml',
-        'ic_auto_schools.xml',
-        'ic_auto_notification.xml',
+        'ic_auto_radio.png',
+        'ic_auto_recent.png',
+        'ic_auto_podcasts.png',
+        'ic_auto_schools.png',
+        'ic_auto_notification.png',
       ]) {
-        const xml = fs.readFileSync(path.join(assetsRoot, 'drawable', file), 'utf8');
-        expect(xml).toContain('<vector');
-        expect(xml).toContain('android:fillColor="#FFFFFF"');
+        const png = fs.readFileSync(path.join(assetsRoot, 'drawable', file));
+        expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+        expect(png.length).toBeGreaterThan(500);
       }
     });
 
@@ -148,6 +175,13 @@ dependencies {
       expect(serviceSource).toContain('"Icy-MetaData" to "1"');
       expect(serviceSource).toContain('override fun onMetadata');
       expect(serviceSource).toContain('is IcyInfo');
+      expect(serviceSource).toContain('catalog.prewarm()');
+      expect(serviceSource).toContain('enrichLiveCoverInBackground');
+
+      const catalogSource = fs.readFileSync(path.join(kotlinDir, 'WeBeAutoCatalog.kt'), 'utf8');
+      expect(catalogSource).toContain('fun enrichLiveTrackInfo');
+      expect(catalogSource).toContain('httpGetNetwork');
+      expect(catalogSource).toContain('readHttpCache');
     });
   });
 });

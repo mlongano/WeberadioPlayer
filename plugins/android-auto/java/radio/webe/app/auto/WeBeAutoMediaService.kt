@@ -34,6 +34,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import radio.webe.app.R
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
@@ -49,7 +50,9 @@ class WeBeAutoMediaService : MediaLibraryService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor: ListeningExecutorService =
-        MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(3))
+        MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(4))
+    private val backgroundExecutor: ExecutorService =
+        Executors.newFixedThreadPool(2)
     private val scheduler: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor()
 
@@ -139,6 +142,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
                         val info = catalog.buildLiveTrackInfoFromIcyTitle(rawTitle) ?: return@submit
                         val mediaMetadata = catalog.buildLiveMediaMetadata(info)
                         liveMetadataPlayer.updateLiveMetadata(mediaMetadata)
+                        backgroundExecutor.execute { enrichLiveCoverInBackground(info) }
                     } catch (_: Exception) {
                         // Keep existing metadata if cover enrichment fails.
                     }
@@ -176,6 +180,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         catalog = WeBeAutoCatalog(applicationContext)
+        backgroundExecutor.execute { catalog.prewarm() }
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(USER_AGENT)
@@ -246,6 +251,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
         exoPlayer.release()
         scheduler.shutdownNow()
         ioExecutor.shutdownNow()
+        backgroundExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -290,16 +296,36 @@ class WeBeAutoMediaService : MediaLibraryService() {
     }
 
     private fun refreshLiveMetadataAsync(forceRefresh: Boolean) {
-        try {
-            if (hasReceivedInBandIcy) {
-                catalog.prefetchCoverForLiveStatus()
-                return
+        backgroundExecutor.execute {
+            try {
+                if (hasReceivedInBandIcy) {
+                    catalog.prefetchCoverForLiveStatus()
+                    return@execute
+                }
+                val info = catalog.fetchLiveTrackInfo(forceRefresh = forceRefresh)
+                val metadata = catalog.buildLiveMediaMetadata(info)
+                liveMetadataPlayer.updateLiveMetadata(metadata)
+                enrichLiveCoverInBackground(info)
+            } catch (_: Exception) {
+                // Keep existing metadata if Icecast/iTunes is temporarily unreachable.
             }
-            val info = catalog.fetchLiveTrackInfo(forceRefresh = forceRefresh)
-            val metadata = catalog.buildLiveMediaMetadata(info)
-            liveMetadataPlayer.updateLiveMetadata(metadata)
+        }
+    }
+
+    private fun enrichLiveCoverInBackground(info: LiveTrackInfo) {
+        if (info.coverUrl != null) return
+        if (info.artist.isEmpty() && info.title.isEmpty()) return
+        try {
+            val enriched = catalog.enrichLiveTrackInfo(info)
+            if (enriched.coverUrl == null) return
+            mainHandler.post {
+                val currentTitle = liveMetadataPlayer.mediaMetadata?.title?.toString()
+                if (currentTitle == info.title) {
+                    liveMetadataPlayer.updateLiveMetadata(catalog.buildLiveMediaMetadata(enriched))
+                }
+            }
         } catch (_: Exception) {
-            // Keep existing metadata if Icecast/iTunes is temporarily unreachable.
+            // Keep existing metadata if cover enrichment fails.
         }
     }
 
@@ -354,9 +380,13 @@ class WeBeAutoMediaService : MediaLibraryService() {
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
             return ioExecutor.submit(Callable {
-                val children = catalog.getChildren(parentId)
-                    ?: return@Callable LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
-                LibraryResult.ofItemList(paginate(children, page, pageSize), params)
+                try {
+                    val children = catalog.getChildren(parentId)
+                        ?: return@Callable LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                    LibraryResult.ofItemList(paginate(children, page, pageSize), params)
+                } catch (_: Exception) {
+                    LibraryResult.ofItemList(paginate(emptyList(), page, pageSize), params)
+                }
             })
         }
 
@@ -366,9 +396,13 @@ class WeBeAutoMediaService : MediaLibraryService() {
             mediaId: String
         ): ListenableFuture<LibraryResult<MediaItem>> {
             return ioExecutor.submit(Callable {
-                val item = catalog.getItem(mediaId)
-                    ?: return@Callable LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
-                LibraryResult.ofItem(item, null)
+                try {
+                    val item = catalog.getItem(mediaId)
+                        ?: return@Callable LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                    LibraryResult.ofItem(item, null)
+                } catch (_: Exception) {
+                    LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                }
             })
         }
 
@@ -379,10 +413,20 @@ class WeBeAutoMediaService : MediaLibraryService() {
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<Void>> {
             return ioExecutor.submit(Callable {
-                val results = catalog.search(query)
-                searchResultsCache[query] = results
-                session.notifySearchResultChanged(browser, query, results.size, params)
-                LibraryResult.ofVoid(params)
+                try {
+                    val results = catalog.search(query)
+                    searchResultsCache[query] = results
+                    session.notifySearchResultChanged(browser, query, results.size, params)
+                    LibraryResult.ofVoid(params)
+                } catch (_: Exception) {
+                    searchResultsCache[query] = emptyList()
+                    try {
+                        session.notifySearchResultChanged(browser, query, 0, params)
+                    } catch (_: Exception) {
+                        // Best-effort notification to the browser.
+                    }
+                    LibraryResult.ofVoid(params)
+                }
             })
         }
 
@@ -395,10 +439,14 @@ class WeBeAutoMediaService : MediaLibraryService() {
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
             return ioExecutor.submit(Callable {
-                val results = searchResultsCache[query] ?: catalog.search(query).also {
-                    searchResultsCache[query] = it
+                try {
+                    val results = searchResultsCache[query] ?: catalog.search(query).also {
+                        searchResultsCache[query] = it
+                    }
+                    LibraryResult.ofItemList(paginate(results, page, pageSize), params)
+                } catch (_: Exception) {
+                    LibraryResult.ofItemList(paginate(emptyList(), page, pageSize), params)
                 }
-                LibraryResult.ofItemList(paginate(results, page, pageSize), params)
             })
         }
 
@@ -408,7 +456,11 @@ class WeBeAutoMediaService : MediaLibraryService() {
             mediaItems: MutableList<MediaItem>
         ): ListenableFuture<List<MediaItem>> {
             return ioExecutor.submit(Callable {
-                catalog.resolveMediaItems(mediaItems)
+                try {
+                    catalog.resolveMediaItems(mediaItems)
+                } catch (_: Exception) {
+                    listOf(catalog.buildLiveMediaItem())
+                }
             })
         }
 
@@ -420,7 +472,15 @@ class WeBeAutoMediaService : MediaLibraryService() {
             startPositionMs: Long
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             return ioExecutor.submit(Callable {
-                catalog.resolvePlayableQueue(mediaItems, startIndex, startPositionMs)
+                try {
+                    catalog.resolvePlayableQueue(mediaItems, startIndex, startPositionMs)
+                } catch (_: Exception) {
+                    MediaSession.MediaItemsWithStartPosition(
+                        listOf(catalog.buildLiveMediaItem()),
+                        0,
+                        C.TIME_UNSET
+                    )
+                }
             })
         }
 
@@ -430,7 +490,15 @@ class WeBeAutoMediaService : MediaLibraryService() {
             isForPlayback: Boolean
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             return ioExecutor.submit(Callable {
-                catalog.getPlaybackResumptionItems()
+                try {
+                    catalog.getPlaybackResumptionItems()
+                } catch (_: Exception) {
+                    MediaSession.MediaItemsWithStartPosition(
+                        listOf(catalog.buildLiveMediaItem()),
+                        0,
+                        C.TIME_UNSET
+                    )
+                }
             })
         }
 

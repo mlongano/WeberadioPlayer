@@ -24,6 +24,9 @@ class WeBeAutoCatalog(private val context: Context) {
     private data class TimedValue<T>(val value: T, val fetchedAtMs: Long)
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val httpCache by lazy {
+        context.getSharedPreferences(PREFS_HTTP_CACHE, Context.MODE_PRIVATE)
+    }
     private val cacheLock = Any()
 
     private var recentEpisodesCache: TimedValue<List<AutoEpisode>>? = null
@@ -37,6 +40,13 @@ class WeBeAutoCatalog(private val context: Context) {
     private val episodesBySlug = ConcurrentHashMap<String, AutoEpisode>()
     private val browsedEpisodeQueues = ConcurrentHashMap<String, List<AutoEpisode>>()
     private val lastBrowsedEpisodeParentId = AtomicReference<String?>(null)
+
+    fun prewarm() {
+        try { fetchLiveTrackInfo() } catch (_: Exception) {}
+        try { fetchRecentEpisodes() } catch (_: Exception) {}
+        try { fetchPodcasts() } catch (_: Exception) {}
+        try { fetchSchools() } catch (_: Exception) {}
+    }
 
     fun buildRootItem(isRecent: Boolean): MediaItem {
         val extras = Bundle().apply {
@@ -184,12 +194,16 @@ class WeBeAutoCatalog(private val context: Context) {
         val resolved = ArrayList<MediaItem>(requestedItems.size)
         for (item in requestedItems) {
             val searchQuery = item.requestMetadata.searchQuery?.trim().orEmpty()
-            if (item.mediaId.isEmpty() && searchQuery.isNotEmpty()) {
+            if (searchQuery.isNotEmpty()) {
                 val matches = search(searchQuery)
                 val firstPlayable = matches.firstOrNull {
                     it.localConfiguration != null && !it.mediaId.startsWith(PREFIX_PODCAST)
                 } ?: buildLiveMediaItem(fetchLiveTrackInfo())
                 resolved.add(firstPlayable)
+                continue
+            }
+            if (item.mediaId.isEmpty()) {
+                resolved.add(buildLiveMediaItem(fetchLiveTrackInfo()))
                 continue
             }
 
@@ -348,13 +362,7 @@ class WeBeAutoCatalog(private val context: Context) {
             null
         } ?: return synchronized(cacheLock) { liveInfoCache?.value }
 
-        val coverUrl = if (parsed.artist.isNotEmpty() || parsed.title.isNotEmpty()) {
-            fetchItunesCoverUrl(parsed.artist, parsed.title)
-        } else {
-            null
-        }
-
-        val enriched = parsed.copy(coverUrl = coverUrl)
+        val enriched = parsed.copy(coverUrl = cachedCoverFor(parsed.artist, parsed.title))
         synchronized(cacheLock) {
             liveInfoCache = TimedValue(enriched, System.currentTimeMillis())
         }
@@ -363,14 +371,32 @@ class WeBeAutoCatalog(private val context: Context) {
 
     fun buildLiveTrackInfoFromIcyTitle(rawTitle: String, listeners: Int = 0): LiveTrackInfo? {
         val parsed = WeBeAutoParser.parseIcyStreamTitle(rawTitle, listeners) ?: return null
-        val coverUrl = if (parsed.artist.isNotEmpty() || parsed.title.isNotEmpty()) {
-            fetchItunesCoverUrl(parsed.artist, parsed.title)
-        } else {
-            null
-        }
-        val enriched = parsed.copy(coverUrl = coverUrl)
+        val enriched = parsed.copy(coverUrl = cachedCoverFor(parsed.artist, parsed.title))
         synchronized(cacheLock) {
             liveInfoCache = TimedValue(enriched, System.currentTimeMillis())
+        }
+        return enriched
+    }
+
+    /**
+     * Enriches a live track with iTunes artwork off the blocking browse path.
+     * Updates the in-memory cache only when the enriched track is still current.
+     */
+    fun enrichLiveTrackInfo(liveInfo: LiveTrackInfo): LiveTrackInfo {
+        val existingCover = liveInfo.coverUrl ?: cachedCoverFor(liveInfo.artist, liveInfo.title)
+        if (existingCover != null) {
+            return liveInfo.copy(coverUrl = existingCover)
+        }
+        if (liveInfo.artist.isEmpty() && liveInfo.title.isEmpty()) {
+            return liveInfo
+        }
+        val coverUrl = fetchItunesCoverUrl(liveInfo.artist, liveInfo.title)
+        val enriched = liveInfo.copy(coverUrl = coverUrl)
+        synchronized(cacheLock) {
+            val cached = liveInfoCache?.value
+            if (cached == null || (cached.title == liveInfo.title && cached.artist == liveInfo.artist)) {
+                liveInfoCache = TimedValue(enriched, System.currentTimeMillis())
+            }
         }
         return enriched
     }
@@ -872,6 +898,12 @@ class WeBeAutoCatalog(private val context: Context) {
         return parsed.firstOrNull()
     }
 
+    private fun cachedCoverFor(artist: String, title: String): String? {
+        val term = "$artist $title".trim()
+        if (term.isEmpty()) return null
+        return coverCache[term.lowercase()]?.ifEmpty { null }
+    }
+
     private fun fetchItunesCoverUrl(artist: String, title: String): String? {
         val term = "$artist $title".trim()
         if (term.isEmpty()) return null
@@ -932,6 +964,15 @@ class WeBeAutoCatalog(private val context: Context) {
     }
 
     private fun httpGet(url: String): String? {
+        val fresh = httpGetNetwork(url)
+        if (!fresh.isNullOrEmpty()) {
+            if (shouldPersistHttpCache(url)) persistHttpCache(url, fresh)
+            return fresh
+        }
+        return if (shouldPersistHttpCache(url)) readHttpCache(url) else null
+    }
+
+    private fun httpGetNetwork(url: String): String? {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -949,6 +990,31 @@ class WeBeAutoCatalog(private val context: Context) {
             null
         } finally {
             connection?.disconnect()
+        }
+    }
+
+    private fun shouldPersistHttpCache(url: String): Boolean {
+        return url.startsWith("${WeBeAutoParser.DEFAULT_STRAPI_BASE_URL}/") ||
+            url == WeBeAutoParser.ICECAST_STATUS_URL
+    }
+
+    private fun persistHttpCache(url: String, body: String) {
+        if (body.length > MAX_HTTP_CACHE_BODY_CHARS) return
+        try {
+            if (httpCache.all.size >= MAX_HTTP_CACHE_ENTRIES) {
+                httpCache.edit().clear().apply()
+            }
+            httpCache.edit().putString(url, body).apply()
+        } catch (_: Exception) {
+            // Cache is best-effort only.
+        }
+    }
+
+    private fun readHttpCache(url: String): String? {
+        return try {
+            httpCache.getString(url, null)?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -970,6 +1036,9 @@ class WeBeAutoCatalog(private val context: Context) {
         private const val LIVE_FALLBACK_SUBTITLE = "La radio della scuola, in diretta"
 
         private const val PREFS_NAME = "webe_auto_prefs"
+        private const val PREFS_HTTP_CACHE = "webe_auto_http_cache"
+        private const val MAX_HTTP_CACHE_ENTRIES = 80
+        private const val MAX_HTTP_CACHE_BODY_CHARS = 300_000
         private const val KEY_LAST_MEDIA_ID = "last_media_id"
         private const val KEY_LAST_URI = "last_uri"
         private const val KEY_LAST_TITLE = "last_title"
@@ -985,8 +1054,8 @@ class WeBeAutoCatalog(private val context: Context) {
         private const val MIN_RESUME_SAVE_MS = 3_000L
         private const val COMPLETED_THRESHOLD_MS = 15_000L
         private const val MAX_SEARCH_RESULTS = 25
-        private const val HTTP_CONNECT_TIMEOUT_MS = 8_000
-        private const val HTTP_READ_TIMEOUT_MS = 10_000
+        private const val HTTP_CONNECT_TIMEOUT_MS = 3_000
+        private const val HTTP_READ_TIMEOUT_MS = 5_000
         private const val USER_AGENT = "WeBeRadioApp/1.0 (AndroidAuto)"
 
         private val LIVE_KEYWORDS = listOf("webe", "radio", "diretta", "live", "stream")

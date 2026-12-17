@@ -16,6 +16,7 @@ const AUTO_SERVICE_NAME = 'radio.webe.app.auto.WeBeAutoMediaService';
 const ARTWORK_PROVIDER_NAME = 'radio.webe.app.auto.WeBeArtworkContentProvider';
 const CAR_APP_META_NAME = 'com.google.android.gms.car.application';
 const CAR_SMALL_ICON_META_NAME = 'com.google.android.gms.car.notification.SmallIcon';
+const MEDIA_PLAY_FROM_SEARCH_ACTION = 'android.media.action.MEDIA_PLAY_FROM_SEARCH';
 
 function upsertByAndroidName(list, androidName, entry) {
   const nextList = Array.isArray(list) ? list : [];
@@ -79,6 +80,26 @@ function applyManifestPatch(androidManifest) {
     },
   });
 
+  const activities = Array.isArray(application.activity) ? application.activity : [];
+  const mainActivity =
+    activities.find((activity) => activity?.$?.['android:name'] === '.MainActivity') ??
+    activities[0];
+  if (mainActivity) {
+    const filters = Array.isArray(mainActivity['intent-filter'])
+      ? mainActivity['intent-filter']
+      : [];
+    const hasSearchFilter = filters.some((filter) =>
+      (filter.action ?? []).some((action) => action?.$?.['android:name'] === MEDIA_PLAY_FROM_SEARCH_ACTION)
+    );
+    if (!hasSearchFilter) {
+      filters.push({
+        action: [{ $: { 'android:name': MEDIA_PLAY_FROM_SEARCH_ACTION } }],
+        category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+      });
+      mainActivity['intent-filter'] = filters;
+    }
+  }
+
   return androidManifest;
 }
 
@@ -130,7 +151,7 @@ function copyAndroidAutoNativeFiles(projectRoot, androidRoot) {
 
   const drawableDest = path.join(mainRoot, 'res', 'drawable');
   copyDirectoryFiles(path.join(pluginAssetsRoot, 'drawable'), drawableDest, (name) =>
-    name.endsWith('.xml')
+    name.endsWith('.png')
   );
   fs.copyFileSync(
     path.join(projectRoot, 'app', 'assets', 'logo.png'),
