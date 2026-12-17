@@ -13,13 +13,11 @@ import androidx.media3.common.Metadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.metadata.icy.IcyInfo
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
-import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaConstants
@@ -221,7 +219,6 @@ class WeBeAutoMediaService : MediaLibraryService() {
             WeBeLibraryCallback()
         )
             .setId(SESSION_ID)
-            .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader(this)))
 
         buildLaunchPendingIntent()?.let { pendingIntent ->
             sessionBuilder.setSessionActivity(pendingIntent)
@@ -321,9 +318,14 @@ class WeBeAutoMediaService : MediaLibraryService() {
             val enriched = catalog.enrichLiveTrackInfo(info)
             if (enriched.coverUrl == null) return
             mainHandler.post {
-                val currentTitle = liveMetadataPlayer.mediaMetadata?.title?.toString()
+                val currentTitle = liveMetadataPlayer.mediaMetadata.title?.toString()
                 if (currentTitle == info.title) {
                     liveMetadataPlayer.updateLiveMetadata(catalog.buildLiveMediaMetadata(enriched))
+                    mediaLibrarySession?.notifyChildrenChanged(
+                        WeBeAutoCatalog.MEDIA_ID_TAB_LIVE,
+                        1,
+                        null
+                    )
                 }
             }
         } catch (_: Exception) {
@@ -351,7 +353,8 @@ class WeBeAutoMediaService : MediaLibraryService() {
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<MediaItem>> {
             val isRecent = params?.isRecent == true
-            val rootItem = catalog.buildRootItem(isRecent)
+            val isSuggested = !isRecent && params?.isSuggested == true
+            val rootItem = catalog.buildRootItem(isRecent = isRecent, isSuggested = isSuggested)
             val extras = Bundle().apply {
                 putInt(
                     MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE,
@@ -367,10 +370,25 @@ class WeBeAutoMediaService : MediaLibraryService() {
             val rootParams = LibraryParams.Builder()
                 .setRecent(isRecent)
                 .setOffline(false)
-                .setSuggested(params?.isSuggested == true)
+                .setSuggested(isSuggested)
                 .setExtras(extras)
                 .build()
             return Futures.immediateFuture(LibraryResult.ofItem(rootItem, rootParams))
+        }
+
+        override fun onSubscribe(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<Void>> {
+            if (!catalog.isValidBrowsableId(parentId)) {
+                return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
+            }
+            if (browser.controllerVersion != MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION) {
+                session.notifyChildrenChanged(browser, parentId, Int.MAX_VALUE, params)
+            }
+            return Futures.immediateFuture(LibraryResult.ofVoid(params))
         }
 
         override fun onGetChildren(
@@ -385,6 +403,13 @@ class WeBeAutoMediaService : MediaLibraryService() {
                 try {
                     val children = catalog.getChildren(parentId)
                         ?: return@Callable LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                    if (parentId == WeBeAutoCatalog.MEDIA_ID_TAB_LIVE ||
+                        parentId == WeBeAutoCatalog.MEDIA_ID_SUGGESTED_ROOT
+                    ) {
+                        catalog.getCachedLiveTrackInfo()?.takeIf { it.coverUrl == null }?.let { info ->
+                            backgroundExecutor.execute { enrichLiveCoverInBackground(info) }
+                        }
+                    }
                     LibraryResult.ofItemList(paginate(children, page, pageSize), params)
                 } catch (_: Exception) {
                     LibraryResult.ofItemList(paginate(emptyList(), page, pageSize), params)

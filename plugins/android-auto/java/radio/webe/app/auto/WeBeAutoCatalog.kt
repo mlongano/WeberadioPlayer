@@ -48,7 +48,25 @@ class WeBeAutoCatalog(private val context: Context) {
         try { fetchSchools() } catch (_: Exception) {}
     }
 
-    fun buildRootItem(isRecent: Boolean): MediaItem {
+    fun isValidBrowsableId(parentId: String): Boolean {
+        return when {
+            parentId == MEDIA_ID_ROOT ||
+                parentId == MEDIA_ID_RECENT_ROOT ||
+                parentId == MEDIA_ID_MEDIA3_RECENT_ROOT ||
+                parentId == MEDIA_ID_SUGGESTED_ROOT ||
+                parentId == MEDIA_ID_TAB_LIVE ||
+                parentId == MEDIA_ID_TAB_RECENT ||
+                parentId == MEDIA_ID_TAB_PODCASTS ||
+                parentId == MEDIA_ID_TAB_SCHOOLS -> true
+            parentId.startsWith(PREFIX_PODCAST) -> parentId.length > PREFIX_PODCAST.length
+            parentId.startsWith(PREFIX_SCHOOL) -> parentId.length > PREFIX_SCHOOL.length
+            else -> false
+        }
+    }
+
+    fun getCachedLiveTrackInfo(): LiveTrackInfo? = synchronized(cacheLock) { liveInfoCache?.value }
+
+    fun buildRootItem(isRecent: Boolean, isSuggested: Boolean = false): MediaItem {
         val extras = Bundle().apply {
             putInt(
                 MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE,
@@ -61,15 +79,19 @@ class WeBeAutoCatalog(private val context: Context) {
             putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT, true)
             putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV, true)
         }
+        val rootMediaId = when {
+            isRecent -> MEDIA_ID_RECENT_ROOT
+            isSuggested -> MEDIA_ID_SUGGESTED_ROOT
+            else -> MEDIA_ID_ROOT
+        }
         return MediaItem.Builder()
-            .setMediaId(if (isRecent) MEDIA_ID_RECENT_ROOT else MEDIA_ID_ROOT)
+            .setMediaId(rootMediaId)
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(APP_DISPLAY_NAME)
                     .setIsBrowsable(true)
                     .setIsPlayable(false)
                     .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
-                    .setFolderType(MediaMetadata.FOLDER_TYPE_MIXED)
                     .setExtras(extras)
                     .build()
             )
@@ -79,7 +101,15 @@ class WeBeAutoCatalog(private val context: Context) {
     fun getChildren(parentId: String): List<MediaItem>? {
         return when {
             parentId == MEDIA_ID_ROOT -> buildRootTabs()
-            parentId == MEDIA_ID_RECENT_ROOT -> listOf(getPlaybackResumptionMediaItemSync())
+            parentId == MEDIA_ID_RECENT_ROOT || parentId == MEDIA_ID_MEDIA3_RECENT_ROOT ->
+                listOf(getPlaybackResumptionMediaItemSync())
+            parentId == MEDIA_ID_SUGGESTED_ROOT -> {
+                val recent = fetchRecentEpisodes().take(4)
+                if (recent.isNotEmpty()) {
+                    recordEpisodeQueue(MEDIA_ID_SUGGESTED_ROOT, recent)
+                }
+                listOf(buildLiveMediaItem(fetchLiveTrackInfo())) + recent.map { buildEpisodeMediaItem(it) }
+            }
             parentId == MEDIA_ID_TAB_LIVE -> listOf(buildLiveMediaItem(fetchLiveTrackInfo()))
             parentId == MEDIA_ID_TAB_RECENT -> {
                 val episodes = fetchRecentEpisodes()
@@ -107,7 +137,10 @@ class WeBeAutoCatalog(private val context: Context) {
     fun getItem(mediaId: String): MediaItem? {
         return when {
             mediaId == MEDIA_ID_ROOT -> buildRootItem(isRecent = false)
-            mediaId == MEDIA_ID_RECENT_ROOT -> buildRootItem(isRecent = true)
+            mediaId == MEDIA_ID_RECENT_ROOT || mediaId == MEDIA_ID_MEDIA3_RECENT_ROOT ->
+                buildRootItem(isRecent = true)
+            mediaId == MEDIA_ID_SUGGESTED_ROOT ->
+                buildRootItem(isRecent = false, isSuggested = true)
             mediaId == MEDIA_ID_TAB_LIVE -> buildRootTabs().first { it.mediaId == MEDIA_ID_TAB_LIVE }
             mediaId == MEDIA_ID_TAB_RECENT -> buildRootTabs().first { it.mediaId == MEDIA_ID_TAB_RECENT }
             mediaId == MEDIA_ID_TAB_PODCASTS -> buildRootTabs().first { it.mediaId == MEDIA_ID_TAB_PODCASTS }
@@ -166,12 +199,21 @@ class WeBeAutoCatalog(private val context: Context) {
             }
         }
 
-        val cachedPodcasts = synchronized(cacheLock) { podcastsCache?.value }.orEmpty()
-        for (podcast in cachedPodcasts) {
+        for (podcast in fetchPodcasts()) {
             if (podcast.title.lowercase().contains(lower) ||
                 podcast.schoolName.lowercase().contains(lower)
             ) {
                 val item = buildPodcastMediaItem(podcast)
+                if (seenIds.add(item.mediaId)) results.add(item)
+            }
+        }
+
+        for (school in fetchSchools()) {
+            if (results.size >= MAX_SEARCH_RESULTS) break
+            if (school.name.lowercase().contains(lower) ||
+                school.shortName.lowercase().contains(lower)
+            ) {
+                val item = buildSchoolMediaItem(school)
                 if (seenIds.add(item.mediaId)) results.add(item)
             }
         }
@@ -196,10 +238,28 @@ class WeBeAutoCatalog(private val context: Context) {
             val searchQuery = item.requestMetadata.searchQuery?.trim().orEmpty()
             if (searchQuery.isNotEmpty()) {
                 val matches = search(searchQuery)
-                val firstPlayable = matches.firstOrNull {
-                    it.localConfiguration != null && !it.mediaId.startsWith(PREFIX_PODCAST)
+                val directPlayable = matches.firstOrNull {
+                    it.localConfiguration != null &&
+                        !it.mediaId.startsWith(PREFIX_PODCAST) &&
+                        !it.mediaId.startsWith(PREFIX_SCHOOL)
+                }
+                val resolvedMatch = directPlayable ?: run {
+                    val container = matches.firstOrNull {
+                        it.mediaId.startsWith(PREFIX_PODCAST) || it.mediaId.startsWith(PREFIX_SCHOOL)
+                    }
+                    when {
+                        container?.mediaId?.startsWith(PREFIX_PODCAST) == true -> {
+                            val slug = container.mediaId.removePrefix(PREFIX_PODCAST)
+                            fetchEpisodesForPodcast(slug).firstOrNull()?.let { buildEpisodeMediaItem(it) }
+                        }
+                        container?.mediaId?.startsWith(PREFIX_SCHOOL) == true -> {
+                            val slug = container.mediaId.removePrefix(PREFIX_SCHOOL)
+                            fetchEpisodesForSchool(slug).firstOrNull()?.let { buildEpisodeMediaItem(it) }
+                        }
+                        else -> null
+                    }
                 } ?: buildLiveMediaItem(fetchLiveTrackInfo())
-                resolved.add(firstPlayable)
+                resolved.add(resolvedMatch)
                 continue
             }
             if (item.mediaId.isEmpty()) {
@@ -257,6 +317,25 @@ class WeBeAutoCatalog(private val context: Context) {
                     0,
                     resolveStartPosition(top, requestedStartPositionMs)
                 )
+            }
+            val container = matches.firstOrNull {
+                it.mediaId.startsWith(PREFIX_PODCAST) || it.mediaId.startsWith(PREFIX_SCHOOL)
+            }
+            if (container != null) {
+                val containerEpisodes = if (container.mediaId.startsWith(PREFIX_PODCAST)) {
+                    fetchEpisodesForPodcast(container.mediaId.removePrefix(PREFIX_PODCAST))
+                } else {
+                    fetchEpisodesForSchool(container.mediaId.removePrefix(PREFIX_SCHOOL))
+                }
+                if (containerEpisodes.isNotEmpty()) {
+                    recordEpisodeQueue(container.mediaId, containerEpisodes)
+                    val queueItems = containerEpisodes.map { buildEpisodeMediaItem(it) }
+                    return MediaSession.MediaItemsWithStartPosition(
+                        queueItems,
+                        0,
+                        resolveStartPosition(queueItems.first(), requestedStartPositionMs)
+                    )
+                }
             }
             return MediaSession.MediaItemsWithStartPosition(
                 listOf(buildLiveMediaItem(fetchLiveTrackInfo())),
@@ -641,7 +720,6 @@ class WeBeAutoCatalog(private val context: Context) {
                     .setIsBrowsable(true)
                     .setIsPlayable(false)
                     .setMediaType(mediaType)
-                    .setFolderType(MediaMetadata.FOLDER_TYPE_MIXED)
                     .setExtras(extras)
                     .build()
             )
@@ -669,7 +747,6 @@ class WeBeAutoCatalog(private val context: Context) {
                     .setIsBrowsable(true)
                     .setIsPlayable(false)
                     .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST)
-                    .setFolderType(MediaMetadata.FOLDER_TYPE_TITLES)
                     .setExtras(extras)
                     .build()
             )
@@ -693,7 +770,6 @@ class WeBeAutoCatalog(private val context: Context) {
                     .setIsBrowsable(true)
                     .setIsPlayable(false)
                     .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PODCASTS)
-                    .setFolderType(MediaMetadata.FOLDER_TYPE_MIXED)
                     .setExtras(extras)
                     .build()
             )
@@ -794,7 +870,8 @@ class WeBeAutoCatalog(private val context: Context) {
             "?pagination%5Bpage%5D=1&pagination%5BpageSize%5D=50&sort%5B0%5D=date%3Adesc" +
             "&fields%5B0%5D=title&fields%5B1%5D=slug&fields%5B2%5D=description" +
             "&populate%5Bcover%5D%5Bfields%5D%5B0%5D=url" +
-            "&populate%5Bschools%5D%5Bfields%5D%5B0%5D=name&populate%5Bschools%5D%5Bfields%5D%5B1%5D=short_name"
+            "&populate%5Bschools%5D%5Bfields%5D%5B0%5D=name&populate%5Bschools%5D%5Bfields%5D%5B1%5D=short_name" +
+            "&filters%5Bepisodes%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true"
         val body = httpGet(url) ?: return synchronized(cacheLock) {
             podcastsCache?.value.orEmpty()
         }
@@ -820,7 +897,8 @@ class WeBeAutoCatalog(private val context: Context) {
         val url = "${WeBeAutoParser.DEFAULT_STRAPI_BASE_URL}/api/schools" +
             "?pagination%5Bpage%5D=1&pagination%5BpageSize%5D=50&sort%5B0%5D=name%3Aasc" +
             "&fields%5B0%5D=name&fields%5B1%5D=short_name&fields%5B2%5D=slug" +
-            "&populate%5Blogo%5D%5Bfields%5D%5B0%5D=url"
+            "&populate%5Blogo%5D%5Bfields%5D%5B0%5D=url" +
+            "&filters%5Bepisodes%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true"
         val body = httpGet(url) ?: return synchronized(cacheLock) {
             schoolsCache?.value.orEmpty()
         }
@@ -959,7 +1037,8 @@ class WeBeAutoCatalog(private val context: Context) {
             "&populate%5Baudio%5D%5Bfields%5D%5B0%5D=url" +
             "&populate%5Bpodcast%5D%5Bfields%5D%5B0%5D=title&populate%5Bpodcast%5D%5Bfields%5D%5B1%5D=slug" +
             "&populate%5Bpodcast%5D%5Bpopulate%5D%5Bcover%5D%5Bfields%5D%5B0%5D=url" +
-            "&populate%5Bschools%5D%5Bfields%5D%5B0%5D=name&populate%5Bschools%5D%5Bfields%5D%5B1%5D=short_name"
+            "&populate%5Bschools%5D%5Bfields%5D%5B0%5D=name&populate%5Bschools%5D%5Bfields%5D%5B1%5D=short_name" +
+            "&filters%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true"
         return if (extraFilter.isNullOrEmpty()) base else "$base&$extraFilter"
     }
 
@@ -1021,6 +1100,8 @@ class WeBeAutoCatalog(private val context: Context) {
     companion object {
         const val MEDIA_ID_ROOT = "root"
         const val MEDIA_ID_RECENT_ROOT = "recent_root"
+        const val MEDIA_ID_MEDIA3_RECENT_ROOT = "androidx.media3.session.recent.root"
+        const val MEDIA_ID_SUGGESTED_ROOT = "suggested_root"
         const val MEDIA_ID_TAB_LIVE = "tab_live"
         const val MEDIA_ID_TAB_RECENT = "tab_recent"
         const val MEDIA_ID_TAB_PODCASTS = "tab_podcasts"

@@ -10,6 +10,7 @@ const {
 } = require('expo/config-plugins');
 
 const GRADLE_MARKER = '// [withAndroidAuto] Jetpack Media3 dependencies';
+const PROGUARD_MARKER = '# [withAndroidAuto] Keep Android Auto Media3 service and artwork provider';
 const MEDIA3_VERSION = '1.9.1';
 
 const AUTO_SERVICE_NAME = 'radio.webe.app.auto.WeBeAutoMediaService';
@@ -129,6 +130,28 @@ function applyAppBuildGradlePatch(contents) {
   return contents.replace(pattern, block);
 }
 
+/**
+ * Keep Android Auto Media3 service, ContentProvider, and model classes from
+ * R8/ProGuard shrinking or obfuscation in release builds.
+ */
+function applyProguardRulesPatch(contents) {
+  const base = typeof contents === 'string' ? contents : '';
+  if (base.includes(PROGUARD_MARKER)) {
+    return base;
+  }
+
+  const rule = [
+    PROGUARD_MARKER,
+    '-keep class radio.webe.app.auto.** { *; }',
+  ].join('\n');
+
+  if (!base.trim()) {
+    return `${rule}\n`;
+  }
+  const trimmedEnd = base.replace(/\s*$/, '');
+  return `${trimmedEnd}\n\n${rule}\n`;
+}
+
 function copyDirectoryFiles(srcDir, destDir, filterFn) {
   fs.mkdirSync(destDir, { recursive: true });
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
@@ -162,6 +185,10 @@ function copyAndroidAutoNativeFiles(projectRoot, androidRoot) {
   copyDirectoryFiles(path.join(pluginAssetsRoot, 'java', 'radio', 'webe', 'app', 'auto'), javaDest, (name) =>
     name.endsWith('.kt')
   );
+
+  const proguardPath = path.join(androidRoot, 'app', 'proguard-rules.pro');
+  const existingProguard = fs.existsSync(proguardPath) ? fs.readFileSync(proguardPath, 'utf8') : '';
+  fs.writeFileSync(proguardPath, applyProguardRulesPatch(existingProguard));
 }
 
 const withAndroidAuto = (config) => {
@@ -208,4 +235,5 @@ const withAndroidAuto = (config) => {
 const plugin = createRunOncePlugin(withAndroidAuto, 'withAndroidAuto', '1.0.0');
 plugin.applyManifestPatch = applyManifestPatch;
 plugin.applyAppBuildGradlePatch = applyAppBuildGradlePatch;
+plugin.applyProguardRulesPatch = applyProguardRulesPatch;
 module.exports = plugin;

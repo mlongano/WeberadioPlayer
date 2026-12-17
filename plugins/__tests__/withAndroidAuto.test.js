@@ -1,6 +1,10 @@
 const fs = require('fs');
 const path = require('path');
-const { applyManifestPatch, applyAppBuildGradlePatch } = require('../withAndroidAuto');
+const {
+  applyManifestPatch,
+  applyAppBuildGradlePatch,
+  applyProguardRulesPatch,
+} = require('../withAndroidAuto');
 
 describe('withAndroidAuto config plugin', () => {
   describe('applyManifestPatch', () => {
@@ -138,6 +142,17 @@ dependencies {
     });
   });
 
+  describe('applyProguardRulesPatch', () => {
+    it('adds Android Auto ProGuard keep rule once', () => {
+      const sample = '# existing rules\n-keep class foo.** { *; }\n';
+      const patched = applyProguardRulesPatch(sample);
+      expect(patched).toContain('-keep class radio.webe.app.auto.** { *; }');
+
+      const patchedTwice = applyProguardRulesPatch(patched);
+      expect(patchedTwice).toBe(patched);
+    });
+  });
+
   describe('native XML & Kotlin asset files', () => {
     const assetsRoot = path.resolve(__dirname, '..', 'android-auto');
 
@@ -177,11 +192,22 @@ dependencies {
       expect(serviceSource).toContain('is IcyInfo');
       expect(serviceSource).toContain('catalog.prewarm()');
       expect(serviceSource).toContain('enrichLiveCoverInBackground');
+      expect(serviceSource).toContain('override fun onSubscribe');
+      expect(serviceSource).toContain('notifyChildrenChanged');
+      expect(serviceSource).not.toContain('DataSourceBitmapLoader(');
 
       const catalogSource = fs.readFileSync(path.join(kotlinDir, 'WeBeAutoCatalog.kt'), 'utf8');
       expect(catalogSource).toContain('fun enrichLiveTrackInfo');
       expect(catalogSource).toContain('httpGetNetwork');
       expect(catalogSource).toContain('readHttpCache');
+      expect(catalogSource).toContain('filters%5Bepisodes%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true');
+      expect(catalogSource).toContain('filters%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true');
+      expect(catalogSource).toContain('isValidBrowsableId');
+      expect(catalogSource).toContain('MEDIA_ID_SUGGESTED_ROOT');
+      expect(catalogSource).not.toContain('.setFolderType(');
+
+      const artworkSource = fs.readFileSync(path.join(kotlinDir, 'WeBeArtworkContentProvider.kt'), 'utf8');
+      expect(artworkSource).toContain('mode != "r" && mode != "rt"');
     });
   });
 });

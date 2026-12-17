@@ -35,7 +35,7 @@ class WeBeArtworkContentProvider : ContentProvider() {
             .substringBefore('#')
             .lowercase()
         return when {
-            remoteUrl.endsWith(".png") -> "image/png"
+            remoteUrl.isEmpty() || remoteUrl.endsWith(".png") -> "image/png"
             remoteUrl.endsWith(".webp") -> "image/webp"
             else -> "image/jpeg"
         }
@@ -59,7 +59,7 @@ class WeBeArtworkContentProvider : ContentProvider() {
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        if (mode != "r") {
+        if (mode != "r" && mode != "rt") {
             throw SecurityException("Read-only artwork provider does not allow mode=$mode")
         }
 
