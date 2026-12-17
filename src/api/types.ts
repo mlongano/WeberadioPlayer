@@ -37,7 +37,7 @@ export type SchoolQuery = {
   } | null;
 };
 
-type PodcastQuery = {
+export type PodcastQuery = {
   id: number;
   title: string;
   slug: string;
@@ -45,6 +45,7 @@ type PodcastQuery = {
   description: string;
   schools: SchoolQuery[];
   cover: ImageQuery | null;
+  episodes?: EpisodeQuery[];
 };
 
 // Strapi v5 returns flat episode objects

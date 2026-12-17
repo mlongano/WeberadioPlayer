@@ -2,9 +2,17 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { StyleSheet, ScrollView, RefreshControl, View, Image, Pressable } from 'react-native';
 import { Button, Card, IconButton, Text, useTheme } from 'react-native-paper';
 import { useRouter } from 'expo-router';
-import { Config } from '../../src/utils/config';
-import { fetchHeroConfig, queryEpisodes, resolveEpisodeCoverUrl, schoolsFetchAllBasic, strapiFetch } from '../../src/api/fetch';
-import { SchoolLastEpisode, SchoolQuery } from '../../src/api/types';
+import {
+  fetchHeroConfig,
+  isPlayableEpisode,
+  PLAYABLE_EPISODE_FILTER,
+  queryEpisodes,
+  resolveEpisodeCoverUrl,
+  resolveStrapiMediaUrl,
+  schoolsFetchAllBasic,
+  strapiFetch,
+} from '../../src/api/fetch';
+import { EpisodeQuery, SchoolLastEpisode, SchoolQuery } from '../../src/api/types';
 import LoadingSpinner from '@/src/components/LoadingSpinner';
 import ErrorMessage from '@/src/components/ErrorMessage';
 import SeekBar from '@/src/components/SeekBar';
@@ -80,7 +88,7 @@ const PodcastsScreen: React.FC = () => {
     const school = lastSchoolsEpisode[index]?.school;
     if (!episode || !school) return;
 
-    const audioUrl = (Config.STRAPI_URL_BASE ?? '') + (episode.audio?.url ?? '');
+    const audioUrl = resolveStrapiMediaUrl(episode.audio?.url) ?? '';
     const imageUrl = resolveEpisodeCoverUrl(episode);
     await toggleEpisodePlayback({
       audioUrl,
@@ -108,6 +116,7 @@ const PodcastsScreen: React.FC = () => {
           query: {
             sort: 'date:desc',
             filters: {
+              ...PLAYABLE_EPISODE_FILTER,
               schools: {
                 slug: {
                   $eq: school.slug,
@@ -142,7 +151,8 @@ const PodcastsScreen: React.FC = () => {
       );
 
       const episodes = schoolsLastEpisode.filter(
-        (item): item is SchoolLastEpisode & { episode: NonNullable<SchoolLastEpisode['episode']> } => item.episode !== null,
+        (item): item is { school: SchoolQuery; episode: EpisodeQuery } =>
+          isPlayableEpisode(item.episode),
       );
       episodes.sort((a, b) => {
         const dateA = a.episode?.date ?? '';
@@ -483,8 +493,7 @@ const PodcastsScreen: React.FC = () => {
         const school = item?.school;
         if (!episode || !school) return null;
         const coverImageUrl = resolveEpisodeCoverUrl(episode);
-        const audioUrl =
-          (Config.STRAPI_URL_BASE ?? '') + (episode.audio?.url ?? '');
+        const audioUrl = resolveStrapiMediaUrl(episode.audio?.url) ?? '';
         const isCurrentEpisode = currentSource?.url === audioUrl;
         const isPlaying = isPlayerPlaying && isCurrentEpisode;
         const previewText = stripMarkdown(episode.description);

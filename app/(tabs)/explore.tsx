@@ -14,6 +14,7 @@ import {
   episodesFetchAll,
   flattenEpisode,
   queryEpisodes,
+  resolveStrapiMediaUrl,
   schoolsFetchAllBasic,
 } from '../../src/api/fetch';
 import Fuse from 'fuse.js';
@@ -23,7 +24,6 @@ import ErrorMessage from '@/src/components/ErrorMessage';
 import { useRouter } from 'expo-router';
 import { EpisodeQuery, SchoolQuery } from '../../src/api/types';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Config } from '../../src/utils/config';
 import { useEpisodeStorage } from '../../src/hooks/useEpisodeStorage';
 import {
   MIN_RESUME_SECONDS,
@@ -92,12 +92,18 @@ const ExploreScreen: React.FC = () => {
       const loadedEpisodes: EpisodeQuery[] = episodesRes.value ?? [];
       setEpisodes(loadedEpisodes);
 
+      const activeSchoolSlugs = new Set(
+        deriveSchoolsFromEpisodes(loadedEpisodes).map((s) => s.slug),
+      );
       if (schoolsRes.status === 'fulfilled' && Array.isArray(schoolsRes.value)) {
-        setSchools(
-          (schoolsRes.value as SchoolQuery[]).map((s) => ({
+        const activeSchools = (schoolsRes.value as SchoolQuery[])
+          .filter((s) => activeSchoolSlugs.has(s.slug))
+          .map((s) => ({
             slug: s.slug,
             short_name: s.short_name || s.name,
-          })),
+          }));
+        setSchools(
+          activeSchools.length > 0 ? activeSchools : deriveSchoolsFromEpisodes(loadedEpisodes),
         );
       } else {
         setSchools(deriveSchoolsFromEpisodes(loadedEpisodes));
@@ -225,7 +231,7 @@ const ExploreScreen: React.FC = () => {
       }
       if (showFavoritesOnly) {
         const epAudioUrl = normalizeEpisodeKey(
-          (Config.STRAPI_URL_BASE ?? '') + (ep.audio?.url ?? ''),
+          resolveStrapiMediaUrl(ep.audio?.url) ?? '',
         );
         if (!epAudioUrl || !favoritesByUrl[epAudioUrl]) {
           return false;

@@ -1,11 +1,18 @@
 import {
   clearHeroConfigCache,
   DEFAULT_EPISODE_COVER_URL,
+  episodesFetchAll,
   fetchHeroConfig,
   flattenEpisode,
+  isPlayableEpisode,
+  isValidPodcast,
+  isValidSchool,
+  podcastsFetchAll,
+  resolveStrapiMediaUrl,
+  schoolsFetchAllBasic,
   strapiFetch,
 } from '../fetch';
-import { EpisodeQuery } from '../types';
+import { EpisodeQuery, PodcastQuery, SchoolQuery } from '../types';
 
 jest.mock('../../utils/config', () => ({
   Config: {
@@ -136,6 +143,156 @@ describe('flattenEpisode', () => {
     });
     expect(result.coverImageUrl).toBe(DEFAULT_EPISODE_COVER_URL);
     expect(result.podcast.coverImageUrl).toBe(DEFAULT_EPISODE_COVER_URL);
+  });
+
+  it('returns empty audioUrl when audio is missing or blank and preserves absolute audio URLs', () => {
+    expect(flattenEpisode({ ...mockEpisodeQuery, audio: null }).audioUrl).toBe('');
+    expect(
+      flattenEpisode({
+        ...mockEpisodeQuery,
+        audio: { id: 20, caption: null, url: '   ' },
+      }).audioUrl,
+    ).toBe('');
+    expect(
+      flattenEpisode({
+        ...mockEpisodeQuery,
+        audio: { id: 20, caption: null, url: 'https://cdn.example.com/ep.mp3' },
+      }).audioUrl,
+    ).toBe('https://cdn.example.com/ep.mp3');
+  });
+});
+
+describe('resolveStrapiMediaUrl and Strapi resilience validators', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('resolves relative media URLs cleanly and rejects empty or slash-only values', () => {
+    expect(resolveStrapiMediaUrl(null)).toBeUndefined();
+    expect(resolveStrapiMediaUrl(undefined)).toBeUndefined();
+    expect(resolveStrapiMediaUrl('   ')).toBeUndefined();
+    expect(resolveStrapiMediaUrl('/')).toBeUndefined();
+    expect(resolveStrapiMediaUrl('/uploads/ep.mp3')).toBe('https://api.test.com/uploads/ep.mp3');
+    expect(resolveStrapiMediaUrl('https://cdn.test.com/ep.mp3')).toBe(
+      'https://cdn.test.com/ep.mp3',
+    );
+  });
+
+  it('validates playable episodes, valid podcasts, and valid schools', () => {
+    expect(isPlayableEpisode(mockEpisodeQuery)).toBe(true);
+    expect(isPlayableEpisode({ ...mockEpisodeQuery, audio: null })).toBe(false);
+    expect(isPlayableEpisode({ ...mockEpisodeQuery, title: '  ' })).toBe(false);
+    expect(isPlayableEpisode({ ...mockEpisodeQuery, slug: '' })).toBe(false);
+
+    const validPodcast: PodcastQuery = {
+      id: 200,
+      title: 'Test Podcast',
+      slug: 'test-podcast',
+      date: '2024-01-01',
+      description: 'Desc',
+      schools: [],
+      cover: null,
+    };
+    expect(isValidPodcast(validPodcast)).toBe(true);
+    expect(
+      isValidPodcast({ ...validPodcast, episodes: [{ ...mockEpisodeQuery, audio: null }] }),
+    ).toBe(false);
+    expect(isValidPodcast({ ...validPodcast, episodes: [] })).toBe(false);
+    expect(isValidPodcast({ ...validPodcast, episodes: [mockEpisodeQuery] })).toBe(true);
+
+    const validSchool: SchoolQuery = {
+      id: 1,
+      name: 'Istituto Marconi',
+      short_name: 'Marconi',
+      slug: 'marconi',
+    };
+    expect(isValidSchool(validSchool)).toBe(true);
+    expect(isValidSchool({ ...validSchool, slug: '  ' })).toBe(false);
+    expect(isValidSchool({ ...validSchool, name: '', short_name: '' })).toBe(false);
+  });
+
+  it('episodesFetchAll sends audio filter upstream and filters unplayable episodes downstream', async () => {
+    const requestedUrls: string[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      requestedUrls.push(String(input));
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({
+          data: [
+            mockEpisodeQuery,
+            { ...mockEpisodeQuery, id: 43, slug: 'no-audio', audio: null },
+            { ...mockEpisodeQuery, id: 44, slug: 'blank-title', title: '   ' },
+          ],
+          meta: { pagination: { page: 1, pageSize: 50, pageCount: 1, total: 3 } },
+        }),
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    const result = await episodesFetchAll({ sort: 'date:desc' });
+
+    expect(requestedUrls[0]).toMatch(
+      /filters(%5B|\[)audio(%5D|\])(%5B|\[)id(%5D|\])(%5B|\[)(%24|\$)notNull(%5D|\])=true/,
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0].slug).toBe('test-episode');
+  });
+
+  it('podcastsFetchAll sends playable episodes filter upstream and filters empty podcasts downstream', async () => {
+    const requestedUrls: string[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      requestedUrls.push(String(input));
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({
+          data: [
+            { id: 1, title: 'Valid Podcast', slug: 'valid-podcast', episodes: [mockEpisodeQuery] },
+            { id: 2, title: 'Empty Podcast', slug: 'empty-podcast', episodes: [] },
+            {
+              id: 3,
+              title: 'Audio-less Podcast',
+              slug: 'audioless-podcast',
+              episodes: [{ ...mockEpisodeQuery, audio: null }],
+            },
+          ],
+          meta: { pagination: { page: 1, pageSize: 50, pageCount: 1, total: 3 } },
+        }),
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    const result = await podcastsFetchAll({ sort: 'date:desc' });
+
+    expect(requestedUrls[0]).toMatch(
+      /filters(%5B|\[)episodes(%5D|\])(%5B|\[)audio(%5D|\])(%5B|\[)id(%5D|\])(%5B|\[)(%24|\$)notNull(%5D|\])=true/,
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0].slug).toBe('valid-podcast');
+  });
+
+  it('schoolsFetchAllBasic filters malformed schools downstream', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({
+        data: [
+          { id: 1, name: 'Marconi', short_name: 'ITT Marconi', slug: 'marconi' },
+          { id: 2, name: '', short_name: '', slug: 'nameless' },
+          { id: 3, name: 'No Slug', short_name: 'NS', slug: '' },
+        ],
+        meta: { pagination: { page: 1, pageSize: 50, pageCount: 1, total: 3 } },
+      }),
+    })) as unknown as typeof fetch;
+
+    const result = await schoolsFetchAllBasic();
+    expect(result).toHaveLength(1);
+    expect(result[0].slug).toBe('marconi');
   });
 });
 

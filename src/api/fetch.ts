@@ -7,6 +7,7 @@ import {
   HeroConfig,
   HeroMediaUrls,
   NetworkStats,
+  PodcastQuery,
   School,
   SchoolQuery,
   StrapiQuery,
@@ -243,15 +244,69 @@ let heroConfigPromise: Promise<HeroConfig> | null = null;
 
 export const DEFAULT_EPISODE_COVER_URL = 'https://webe.radio/images/logo-light.png';
 
+export const PLAYABLE_EPISODE_FILTER: Record<string, unknown> = {
+  audio: { id: { $notNull: true } },
+};
+
+export const PLAYABLE_PODCAST_FILTER: Record<string, unknown> = {
+  episodes: { audio: { id: { $notNull: true } } },
+};
+
+const mergeDefaultFilter = (
+  query: StrapiQuery,
+  defaultFilter: Record<string, unknown>,
+): StrapiQuery => {
+  const existingFilters =
+    query.filters && typeof query.filters === 'object' && !Array.isArray(query.filters)
+      ? (query.filters as Record<string, unknown>)
+      : {};
+  return {
+    ...query,
+    filters: {
+      ...defaultFilter,
+      ...existingFilters,
+    },
+  };
+};
+
 /** Resolve a Strapi relative media path into a full URL. */
 export const resolveStrapiMediaUrl = (url?: string | null): string | undefined => {
-  if (!url) return undefined;
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    return url;
+  const trimmed = url?.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
   }
-  const base = Config.STRAPI_URL_BASE ?? 'https://api.webe.radio';
-  return `${base}${url.startsWith('/') ? '' : '/'}${url}`;
+  const normalizedPath = trimmed.replace(/^\/+/, '');
+  if (!normalizedPath) return undefined;
+  const base = (Config.STRAPI_URL_BASE ?? 'https://api.webe.radio').replace(/\/+$/, '');
+  return `${base}/${normalizedPath}`;
 };
+
+/** Downstream check ensuring an episode has required metadata and a valid audio URL. */
+export const isPlayableEpisode = (
+  episode?: Partial<EpisodeQuery> | null,
+): episode is EpisodeQuery =>
+  Boolean(
+    episode?.slug?.trim() &&
+      episode?.title?.trim() &&
+      resolveStrapiMediaUrl(episode?.audio?.url),
+  );
+
+/** Downstream check ensuring a podcast is well-formed and not populated with only empty episodes. */
+export const isValidPodcast = (
+  podcast?: Partial<PodcastQuery> | null,
+): podcast is PodcastQuery =>
+  Boolean(
+    podcast?.slug?.trim() &&
+      podcast?.title?.trim() &&
+      (!Array.isArray(podcast.episodes) || podcast.episodes.some(isPlayableEpisode)),
+  );
+
+/** Downstream check ensuring a school entry has a non-empty slug and display name. */
+export const isValidSchool = (
+  school?: Partial<SchoolQuery> | null,
+): school is SchoolQuery =>
+  Boolean(school?.slug?.trim() && (school?.short_name?.trim() || school?.name?.trim()));
 
 /** Resolve the display cover URL for an episode, falling back to its podcast cover and logo. */
 export const resolveEpisodeCoverUrl = (
@@ -342,8 +397,8 @@ export const fetchNetworkStats = async (): Promise<NetworkStats> => {
 
   const [schoolsRes, podcastsRes, episodesRes] = await Promise.all([
     strapiFetch('/api/schools', countQuery),
-    strapiFetch('/api/podcasts', countQuery),
-    strapiFetch('/api/episodes', countQuery),
+    strapiFetch('/api/podcasts', { ...countQuery, filters: PLAYABLE_PODCAST_FILTER }),
+    strapiFetch('/api/episodes', { ...countQuery, filters: PLAYABLE_EPISODE_FILTER }),
   ]);
 
   return {
@@ -369,19 +424,27 @@ export const schoolsFetchAllBasic = async () => {
   };
 
   const schools = await strapiFetch('/api/schools', query, true);
-  return schools?.data;
+  return ((schools?.data ?? []) as SchoolQuery[]).filter(isValidSchool);
 };
 
 // Fetch all pages of podcasts fitered by query
 export const podcastsFetchAll = async (query: StrapiQuery) => {
-  const podcasts = await strapiFetch('/api/podcasts', query, true);
-  return podcasts?.data;
+  const podcasts = await strapiFetch(
+    '/api/podcasts',
+    mergeDefaultFilter(query, PLAYABLE_PODCAST_FILTER),
+    true,
+  );
+  return ((podcasts?.data ?? []) as PodcastQuery[]).filter(isValidPodcast);
 };
 
 // Fetch all pages of episodes fitered by query
 export const episodesFetchAll = async (query: StrapiQuery) => {
-  const episodes = await strapiFetch('/api/episodes', query, true);
-  return episodes?.data;
+  const episodes = await strapiFetch(
+    '/api/episodes',
+    mergeDefaultFilter(query, PLAYABLE_EPISODE_FILTER),
+    true,
+  );
+  return ((episodes?.data ?? []) as EpisodeQuery[]).filter(isPlayableEpisode);
 };
 
 // Fetch all posts fitered by query
@@ -451,7 +514,7 @@ export const flattenEpisode = (episode: EpisodeQuery): Episode => {
     tags: attrs.tags?.map((tag: TagQuery) => tag.name),
 
     coverImageUrl: resolveEpisodeCoverUrl(attrs),
-    audioUrl: (Config.STRAPI_URL_BASE ?? '') + (attrs.audio?.url ?? ''),
+    audioUrl: resolveStrapiMediaUrl(attrs.audio?.url) ?? '',
     schools: attrs.schools?.map((school: SchoolQuery) => {
       const { id, ...schoolAttrs } = school;
       return {
