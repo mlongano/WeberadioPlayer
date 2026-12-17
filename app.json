@@ -93,7 +93,6 @@
         }
       ],
       "./plugins/withIosPodDeploymentTarget.js",
-      "./plugins/withAndroidAuto.js",
       "./plugins/withCarPlay.js"
     ],
     "experiments": {
