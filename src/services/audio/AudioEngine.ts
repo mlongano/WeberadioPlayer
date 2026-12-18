@@ -52,5 +52,6 @@ export interface AudioEngine {
   supportsNativeTimedMetadata?(): boolean;
   subscribeTimedMetadata?(listener: (rawTitle: string) => void): () => void;
   subscribeExternalPlayback?(listener: () => void): () => void;
+  shouldClearLockScreenOnExternalYield?(): boolean;
   dispose(): void;
 }

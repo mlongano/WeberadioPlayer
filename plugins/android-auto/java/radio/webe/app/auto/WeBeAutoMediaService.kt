@@ -30,6 +30,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListeningExecutorService
 import com.google.common.util.concurrent.MoreExecutors
 import radio.webe.app.R
+import radio.webe.app.bridge.WeBeAutoPlaybackCoordinator
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -37,6 +38,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(UnstableApi::class)
 class WeBeAutoMediaService : MediaLibraryService() {
@@ -55,6 +57,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
         Executors.newSingleThreadScheduledExecutor()
 
     private val searchResultsCache = ConcurrentHashMap<String, List<MediaItem>>()
+    private val prewarmStarted = AtomicBoolean(false)
 
     @Volatile
     private var livePollFuture: ScheduledFuture<*>? = null
@@ -68,12 +71,21 @@ class WeBeAutoMediaService : MediaLibraryService() {
     @Volatile
     private var lastInBandRawTitle: String? = null
 
+    private var pendingLiveRetryRunnable: Runnable? = null
     private var liveRetryCount = 0
 
     private val playerListener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady) {
+                notifyAutoPlaybackActive()
+            }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 liveRetryCount = 0
+                cancelPendingLiveRetry()
+                notifyAutoPlaybackActive()
                 if (liveMetadataPlayer.isPlayingLiveStream()) {
                     startLivePolling()
                     stopProgressSaving()
@@ -163,14 +175,25 @@ class WeBeAutoMediaService : MediaLibraryService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            cancelPendingLiveRetry()
             if (liveMetadataPlayer.isPlayingLiveStream() && liveRetryCount < MAX_LIVE_RETRIES) {
                 liveRetryCount++
-                mainHandler.postDelayed({
+                val retryRunnable = Runnable {
+                    pendingLiveRetryRunnable = null
                     if (mediaLibrarySession != null && liveMetadataPlayer.isPlayingLiveStream()) {
                         exoPlayer.prepare()
                         exoPlayer.play()
                     }
-                }, LIVE_RETRY_DELAY_MS)
+                }
+                pendingLiveRetryRunnable = retryRunnable
+                mainHandler.postDelayed(retryRunnable, LIVE_RETRY_DELAY_MS)
+            } else {
+                mediaLibrarySession?.sendError(
+                    SessionError(
+                        SessionError.ERROR_IO,
+                        getString(R.string.webe_auto_error_playback)
+                    )
+                )
             }
         }
     }
@@ -178,7 +201,6 @@ class WeBeAutoMediaService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         catalog = WeBeAutoCatalog(applicationContext)
-        backgroundExecutor.execute { catalog.prewarm() }
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(USER_AGENT)
@@ -219,12 +241,16 @@ class WeBeAutoMediaService : MediaLibraryService() {
             WeBeLibraryCallback()
         )
             .setId(SESSION_ID)
+            .setLibraryErrorReplicationMode(MediaLibrarySession.LIBRARY_ERROR_REPLICATION_MODE_NON_FATAL)
 
         buildLaunchPendingIntent()?.let { pendingIntent ->
             sessionBuilder.setSessionActivity(pendingIntent)
         }
 
         mediaLibrarySession = sessionBuilder.build()
+        WeBeAutoPlaybackCoordinator.setAppPlaybackListener {
+            yieldToAppPlayback()
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
@@ -238,6 +264,8 @@ class WeBeAutoMediaService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        WeBeAutoPlaybackCoordinator.setAppPlaybackListener(null)
+        cancelPendingLiveRetry()
         saveCurrentEpisodePositionOnMain()
         stopLivePolling()
         stopProgressSaving()
@@ -250,6 +278,56 @@ class WeBeAutoMediaService : MediaLibraryService() {
         ioExecutor.shutdownNow()
         backgroundExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun ensurePrewarmStarted() {
+        if (prewarmStarted.compareAndSet(false, true)) {
+            backgroundExecutor.execute { catalog.prewarm() }
+        }
+    }
+
+    private fun cancelPendingLiveRetry() {
+        pendingLiveRetryRunnable?.let { runnable ->
+            mainHandler.removeCallbacks(runnable)
+            pendingLiveRetryRunnable = null
+        }
+    }
+
+    private fun yieldToAppPlayback() {
+        mainHandler.post {
+            if (mediaLibrarySession == null) return@post
+            cancelPendingLiveRetry()
+            stopLivePolling()
+            stopProgressSaving()
+            saveCurrentEpisodePositionOnMain()
+            if (exoPlayer.playWhenReady || exoPlayer.isPlaying) {
+                if (liveMetadataPlayer.isPlayingLiveStream()) {
+                    exoPlayer.stop()
+                } else {
+                    exoPlayer.pause()
+                }
+            }
+        }
+    }
+
+    private fun notifyAutoPlaybackActive() {
+        val currentItem = exoPlayer.currentMediaItem
+        val isLive = currentItem?.mediaId == WeBeAutoCatalog.MEDIA_ID_LIVE_WEBE
+        val kind = if (isLive) "radio" else "episode"
+        val metadata = liveMetadataPlayer.mediaMetadata
+        val title = metadata.title?.toString()
+        val artist = metadata.artist?.toString()
+        val slug = if (!isLive && currentItem?.mediaId?.startsWith(WeBeAutoCatalog.PREFIX_EPISODE) == true) {
+            currentItem.mediaId.removePrefix(WeBeAutoCatalog.PREFIX_EPISODE)
+        } else {
+            null
+        }
+        WeBeAutoPlaybackCoordinator.notifyAutoPlaybackStarted(
+            kind = kind,
+            title = title,
+            artist = artist,
+            slug = slug
+        )
     }
 
     private fun buildLaunchPendingIntent(): PendingIntent? {
@@ -352,10 +430,12 @@ class WeBeAutoMediaService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<MediaItem>> {
+            ensurePrewarmStarted()
             val isRecent = params?.isRecent == true
             val isSuggested = !isRecent && params?.isSuggested == true
             val rootItem = catalog.buildRootItem(isRecent = isRecent, isSuggested = isSuggested)
             val extras = Bundle().apply {
+                putBoolean(BROWSER_SERVICE_EXTRAS_KEY_SEARCH_SUPPORTED, true)
                 putInt(
                     MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE,
                     MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
@@ -399,20 +479,45 @@ class WeBeAutoMediaService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            ensurePrewarmStarted()
             return ioExecutor.submit(Callable {
                 try {
-                    val children = catalog.getChildren(parentId)
-                        ?: return@Callable LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
-                    if (parentId == WeBeAutoCatalog.MEDIA_ID_TAB_LIVE ||
-                        parentId == WeBeAutoCatalog.MEDIA_ID_SUGGESTED_ROOT
-                    ) {
-                        catalog.getCachedLiveTrackInfo()?.takeIf { it.coverUrl == null }?.let { info ->
-                            backgroundExecutor.execute { enrichLiveCoverInBackground(info) }
+                    when (val result = catalog.getChildrenResult(parentId)) {
+                        WeBeAutoCatalog.CatalogChildrenResult.InvalidParent ->
+                            LibraryResult.ofError(
+                                SessionError(
+                                    SessionError.ERROR_BAD_VALUE,
+                                    getString(R.string.webe_auto_error_not_found)
+                                )
+                            )
+                        WeBeAutoCatalog.CatalogChildrenResult.NetworkError ->
+                            LibraryResult.ofError(
+                                SessionError(
+                                    SessionError.ERROR_IO,
+                                    getString(R.string.webe_auto_error_network)
+                                )
+                            )
+                        is WeBeAutoCatalog.CatalogChildrenResult.Success -> {
+                            mainHandler.post {
+                                mediaLibrarySession?.clearReplicatedLibraryError()
+                            }
+                            if (parentId == WeBeAutoCatalog.MEDIA_ID_TAB_LIVE ||
+                                parentId == WeBeAutoCatalog.MEDIA_ID_SUGGESTED_ROOT
+                            ) {
+                                catalog.getCachedLiveTrackInfo()?.takeIf { it.coverUrl == null }?.let { info ->
+                                    backgroundExecutor.execute { enrichLiveCoverInBackground(info) }
+                                }
+                            }
+                            LibraryResult.ofItemList(paginate(result.items, page, pageSize), params)
                         }
                     }
-                    LibraryResult.ofItemList(paginate(children, page, pageSize), params)
                 } catch (_: Exception) {
-                    LibraryResult.ofItemList(paginate(emptyList(), page, pageSize), params)
+                    LibraryResult.ofError(
+                        SessionError(
+                            SessionError.ERROR_IO,
+                            getString(R.string.webe_auto_error_network)
+                        )
+                    )
                 }
             })
         }
@@ -439,6 +544,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
             query: String,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<Void>> {
+            ensurePrewarmStarted()
             return ioExecutor.submit(Callable {
                 try {
                     val results = catalog.search(query)
@@ -498,6 +604,10 @@ class WeBeAutoMediaService : MediaLibraryService() {
             startIndex: Int,
             startPositionMs: Long
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            ensurePrewarmStarted()
+            mainHandler.post {
+                mediaLibrarySession?.clearReplicatedLibraryError()
+            }
             return ioExecutor.submit(Callable {
                 try {
                     catalog.resolvePlayableQueue(mediaItems, startIndex, startPositionMs)
@@ -549,6 +659,8 @@ class WeBeAutoMediaService : MediaLibraryService() {
     companion object {
         private const val SESSION_ID = "WeBeAutoMediaSession"
         private const val NOTIFICATION_CHANNEL_ID = "webe_auto_playback_channel"
+        private const val BROWSER_SERVICE_EXTRAS_KEY_SEARCH_SUPPORTED =
+            "android.media.browse.SEARCH_SUPPORTED"
         private const val USER_AGENT = "WeBeRadioApp/1.0 (AndroidAuto)"
         private const val LIVE_POLL_INTERVAL_SECONDS = 15L
         private const val PROGRESS_SAVE_INTERVAL_SECONDS = 10L

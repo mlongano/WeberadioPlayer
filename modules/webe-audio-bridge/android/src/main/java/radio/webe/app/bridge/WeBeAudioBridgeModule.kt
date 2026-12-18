@@ -27,8 +27,24 @@ class WeBeAudioBridgeModule : Module() {
 
     Events(EVENT_TIMED_METADATA, EVENT_CARPLAY_PLAYBACK_STARTED)
 
+    OnCreate {
+      WeBeAutoPlaybackCoordinator.setAutoPlaybackListener { payload ->
+        try {
+          sendEvent(EVENT_CARPLAY_PLAYBACK_STARTED, payload)
+        } catch (_: Exception) {
+          // Ignore when JS runtime is not active yet (cold background Android Auto start).
+        }
+      }
+    }
+
+    Function("registerAppPlayer") { playerRef: SharedRef<ExoPlayer> ->
+      WeBeAutoPlaybackCoordinator.registerAppPlayer(playerRef.ref)
+      true
+    }
+
     Function("attachLiveMetadata") { playerRef: SharedRef<ExoPlayer> ->
       val player = playerRef.ref
+      WeBeAutoPlaybackCoordinator.registerAppPlayer(player)
       detachCurrentPlayer()
 
       val handler = Handler(player.applicationLooper)
@@ -60,7 +76,7 @@ class WeBeAudioBridgeModule : Module() {
     }
 
     Function("notifyAppPlaybackStarted") {
-      // No-op on Android phone player; CarPlay scene coordination lives on iOS.
+      WeBeAutoPlaybackCoordinator.notifyAppPlaybackStarted()
     }
 
     Function("updateCarPlayLiveMetadata") { _: String, _: String, _: String? ->
@@ -68,7 +84,10 @@ class WeBeAudioBridgeModule : Module() {
     }
 
     OnDestroy {
+      val prev = synchronized(this@WeBeAudioBridgeModule) { attachedPlayer }
       detachCurrentPlayer()
+      WeBeAutoPlaybackCoordinator.clearAppPlayer(prev)
+      WeBeAutoPlaybackCoordinator.setAutoPlaybackListener(null)
     }
   }
 

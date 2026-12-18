@@ -21,6 +21,17 @@ import java.util.concurrent.atomic.AtomicReference
 @OptIn(UnstableApi::class)
 class WeBeAutoCatalog(private val context: Context) {
 
+    sealed class CatalogChildrenResult {
+        data class Success(val items: List<MediaItem>) : CatalogChildrenResult()
+        data object NetworkError : CatalogChildrenResult()
+        data object InvalidParent : CatalogChildrenResult()
+    }
+
+    private sealed class FetchOutcome<out T> {
+        data class Success<out T>(val value: T) : FetchOutcome<T>()
+        data object NetworkFailure : FetchOutcome<Nothing>()
+    }
+
     private data class TimedValue<T>(val value: T, val fetchedAtMs: Long)
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -98,39 +109,68 @@ class WeBeAutoCatalog(private val context: Context) {
             .build()
     }
 
-    fun getChildren(parentId: String): List<MediaItem>? {
+    fun getChildrenResult(parentId: String): CatalogChildrenResult {
         return when {
-            parentId == MEDIA_ID_ROOT -> buildRootTabs()
+            parentId == MEDIA_ID_ROOT -> CatalogChildrenResult.Success(buildRootTabs())
             parentId == MEDIA_ID_RECENT_ROOT || parentId == MEDIA_ID_MEDIA3_RECENT_ROOT ->
-                listOf(getPlaybackResumptionMediaItemSync())
+                CatalogChildrenResult.Success(listOf(getPlaybackResumptionMediaItemSync()))
             parentId == MEDIA_ID_SUGGESTED_ROOT -> {
                 val recent = fetchRecentEpisodes().take(4)
                 if (recent.isNotEmpty()) {
                     recordEpisodeQueue(MEDIA_ID_SUGGESTED_ROOT, recent)
                 }
-                listOf(buildLiveMediaItem(fetchLiveTrackInfo())) + recent.map { buildEpisodeMediaItem(it) }
+                CatalogChildrenResult.Success(
+                    listOf(buildLiveMediaItem(fetchLiveTrackInfo())) + recent.map { buildEpisodeMediaItem(it) }
+                )
             }
-            parentId == MEDIA_ID_TAB_LIVE -> listOf(buildLiveMediaItem(fetchLiveTrackInfo()))
-            parentId == MEDIA_ID_TAB_RECENT -> {
-                val episodes = fetchRecentEpisodes()
-                recordEpisodeQueue(MEDIA_ID_TAB_RECENT, episodes)
-                episodes.map { buildEpisodeMediaItem(it) }
+            parentId == MEDIA_ID_TAB_LIVE ->
+                CatalogChildrenResult.Success(listOf(buildLiveMediaItem(fetchLiveTrackInfo())))
+            parentId == MEDIA_ID_TAB_RECENT -> when (val outcome = fetchRecentEpisodesOutcome()) {
+                is FetchOutcome.Success -> {
+                    recordEpisodeQueue(MEDIA_ID_TAB_RECENT, outcome.value)
+                    CatalogChildrenResult.Success(outcome.value.map { buildEpisodeMediaItem(it) })
+                }
+                FetchOutcome.NetworkFailure -> CatalogChildrenResult.NetworkError
             }
-            parentId == MEDIA_ID_TAB_PODCASTS -> fetchPodcasts().map { buildPodcastMediaItem(it) }
-            parentId == MEDIA_ID_TAB_SCHOOLS -> fetchSchools().map { buildSchoolMediaItem(it) }
+            parentId == MEDIA_ID_TAB_PODCASTS -> when (val outcome = fetchPodcastsOutcome()) {
+                is FetchOutcome.Success ->
+                    CatalogChildrenResult.Success(outcome.value.map { buildPodcastMediaItem(it) })
+                FetchOutcome.NetworkFailure -> CatalogChildrenResult.NetworkError
+            }
+            parentId == MEDIA_ID_TAB_SCHOOLS -> when (val outcome = fetchSchoolsOutcome()) {
+                is FetchOutcome.Success ->
+                    CatalogChildrenResult.Success(outcome.value.map { buildSchoolMediaItem(it) })
+                FetchOutcome.NetworkFailure -> CatalogChildrenResult.NetworkError
+            }
             parentId.startsWith(PREFIX_PODCAST) -> {
                 val slug = parentId.removePrefix(PREFIX_PODCAST)
-                val episodes = fetchEpisodesForPodcast(slug)
-                recordEpisodeQueue(parentId, episodes)
-                episodes.map { buildEpisodeMediaItem(it) }
+                when (val outcome = fetchEpisodesForPodcastOutcome(slug)) {
+                    is FetchOutcome.Success -> {
+                        recordEpisodeQueue(parentId, outcome.value)
+                        CatalogChildrenResult.Success(outcome.value.map { buildEpisodeMediaItem(it) })
+                    }
+                    FetchOutcome.NetworkFailure -> CatalogChildrenResult.NetworkError
+                }
             }
             parentId.startsWith(PREFIX_SCHOOL) -> {
                 val slug = parentId.removePrefix(PREFIX_SCHOOL)
-                val episodes = fetchEpisodesForSchool(slug)
-                recordEpisodeQueue(parentId, episodes)
-                episodes.map { buildEpisodeMediaItem(it) }
+                when (val outcome = fetchEpisodesForSchoolOutcome(slug)) {
+                    is FetchOutcome.Success -> {
+                        recordEpisodeQueue(parentId, outcome.value)
+                        CatalogChildrenResult.Success(outcome.value.map { buildEpisodeMediaItem(it) })
+                    }
+                    FetchOutcome.NetworkFailure -> CatalogChildrenResult.NetworkError
+                }
             }
-            else -> null
+            else -> CatalogChildrenResult.InvalidParent
+        }
+    }
+
+    fun getChildren(parentId: String): List<MediaItem>? {
+        return when (val result = getChildrenResult(parentId)) {
+            is CatalogChildrenResult.Success -> result.items
+            CatalogChildrenResult.NetworkError -> emptyList()
+            CatalogChildrenResult.InvalidParent -> null
         }
     }
 
@@ -836,35 +876,51 @@ class WeBeAutoCatalog(private val context: Context) {
     }
 
     private fun fetchRecentEpisodes(): List<AutoEpisode> {
+        return when (val outcome = fetchRecentEpisodesOutcome()) {
+            is FetchOutcome.Success -> outcome.value
+            FetchOutcome.NetworkFailure -> emptyList()
+        }
+    }
+
+    private fun fetchRecentEpisodesOutcome(): FetchOutcome<List<AutoEpisode>> {
         val now = System.currentTimeMillis()
-        synchronized(cacheLock) {
+        val cachedFallback = synchronized(cacheLock) {
             val cached = recentEpisodesCache
             if (cached != null && now - cached.fetchedAtMs < CATALOG_CACHE_TTL_MS) {
-                return cached.value
+                return FetchOutcome.Success(cached.value)
             }
+            cached?.value
         }
-        val body = httpGet(buildEpisodesUrl(pageSize = 30)) ?: return synchronized(cacheLock) {
-            recentEpisodesCache?.value.orEmpty()
-        }
+        val body = httpGet(buildEpisodesUrl(pageSize = 30)) ?: return cachedFallback?.let {
+            FetchOutcome.Success(it)
+        } ?: FetchOutcome.NetworkFailure
         val parsed = try {
             WeBeAutoParser.parseEpisodesJson(body)
         } catch (_: Exception) {
-            return synchronized(cacheLock) { recentEpisodesCache?.value.orEmpty() }
+            return cachedFallback?.let { FetchOutcome.Success(it) } ?: FetchOutcome.NetworkFailure
         }
         indexEpisodes(parsed)
         synchronized(cacheLock) {
             recentEpisodesCache = TimedValue(parsed, System.currentTimeMillis())
         }
-        return parsed
+        return FetchOutcome.Success(parsed)
     }
 
     private fun fetchPodcasts(): List<AutoPodcast> {
+        return when (val outcome = fetchPodcastsOutcome()) {
+            is FetchOutcome.Success -> outcome.value
+            FetchOutcome.NetworkFailure -> emptyList()
+        }
+    }
+
+    private fun fetchPodcastsOutcome(): FetchOutcome<List<AutoPodcast>> {
         val now = System.currentTimeMillis()
-        synchronized(cacheLock) {
+        val cachedFallback = synchronized(cacheLock) {
             val cached = podcastsCache
             if (cached != null && now - cached.fetchedAtMs < CATALOG_CACHE_TTL_MS) {
-                return cached.value
+                return FetchOutcome.Success(cached.value)
             }
+            cached?.value
         }
         val url = "${WeBeAutoParser.DEFAULT_STRAPI_BASE_URL}/api/podcasts" +
             "?pagination%5Bpage%5D=1&pagination%5BpageSize%5D=50&sort%5B0%5D=date%3Adesc" +
@@ -872,91 +928,119 @@ class WeBeAutoCatalog(private val context: Context) {
             "&populate%5Bcover%5D%5Bfields%5D%5B0%5D=url" +
             "&populate%5Bschools%5D%5Bfields%5D%5B0%5D=name&populate%5Bschools%5D%5Bfields%5D%5B1%5D=short_name" +
             "&filters%5Bepisodes%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true"
-        val body = httpGet(url) ?: return synchronized(cacheLock) {
-            podcastsCache?.value.orEmpty()
-        }
+        val body = httpGet(url) ?: return cachedFallback?.let {
+            FetchOutcome.Success(it)
+        } ?: FetchOutcome.NetworkFailure
         val parsed = try {
             WeBeAutoParser.parsePodcastsJson(body)
         } catch (_: Exception) {
-            return synchronized(cacheLock) { podcastsCache?.value.orEmpty() }
+            return cachedFallback?.let { FetchOutcome.Success(it) } ?: FetchOutcome.NetworkFailure
         }
         synchronized(cacheLock) {
             podcastsCache = TimedValue(parsed, System.currentTimeMillis())
         }
-        return parsed
+        return FetchOutcome.Success(parsed)
     }
 
     private fun fetchSchools(): List<AutoSchool> {
+        return when (val outcome = fetchSchoolsOutcome()) {
+            is FetchOutcome.Success -> outcome.value
+            FetchOutcome.NetworkFailure -> emptyList()
+        }
+    }
+
+    private fun fetchSchoolsOutcome(): FetchOutcome<List<AutoSchool>> {
         val now = System.currentTimeMillis()
-        synchronized(cacheLock) {
+        val cachedFallback = synchronized(cacheLock) {
             val cached = schoolsCache
             if (cached != null && now - cached.fetchedAtMs < CATALOG_CACHE_TTL_MS) {
-                return cached.value
+                return FetchOutcome.Success(cached.value)
             }
+            cached?.value
         }
         val url = "${WeBeAutoParser.DEFAULT_STRAPI_BASE_URL}/api/schools" +
             "?pagination%5Bpage%5D=1&pagination%5BpageSize%5D=50&sort%5B0%5D=name%3Aasc" +
             "&fields%5B0%5D=name&fields%5B1%5D=short_name&fields%5B2%5D=slug" +
             "&populate%5Blogo%5D%5Bfields%5D%5B0%5D=url" +
             "&filters%5Bepisodes%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true"
-        val body = httpGet(url) ?: return synchronized(cacheLock) {
-            schoolsCache?.value.orEmpty()
-        }
+        val body = httpGet(url) ?: return cachedFallback?.let {
+            FetchOutcome.Success(it)
+        } ?: FetchOutcome.NetworkFailure
         val parsed = try {
             WeBeAutoParser.parseSchoolsJson(body)
         } catch (_: Exception) {
-            return synchronized(cacheLock) { schoolsCache?.value.orEmpty() }
+            return cachedFallback?.let { FetchOutcome.Success(it) } ?: FetchOutcome.NetworkFailure
         }
         synchronized(cacheLock) {
             schoolsCache = TimedValue(parsed, System.currentTimeMillis())
         }
-        return parsed
+        return FetchOutcome.Success(parsed)
     }
 
     private fun fetchEpisodesForPodcast(podcastSlug: String): List<AutoEpisode> {
+        return when (val outcome = fetchEpisodesForPodcastOutcome(podcastSlug)) {
+            is FetchOutcome.Success -> outcome.value
+            FetchOutcome.NetworkFailure -> emptyList()
+        }
+    }
+
+    private fun fetchEpisodesForPodcastOutcome(podcastSlug: String): FetchOutcome<List<AutoEpisode>> {
         val now = System.currentTimeMillis()
-        podcastEpisodesCache[podcastSlug]?.let { cached ->
+        val cachedFallback = podcastEpisodesCache[podcastSlug]?.let { cached ->
             if (now - cached.fetchedAtMs < CATALOG_CACHE_TTL_MS) {
-                return cached.value
+                return FetchOutcome.Success(cached.value)
             }
+            cached.value
         }
         val encoded = URLEncoder.encode(podcastSlug, Charsets.UTF_8.name())
         val url = buildEpisodesUrl(
             pageSize = 50,
             extraFilter = "filters%5Bpodcast%5D%5Bslug%5D%5B%24eq%5D=$encoded"
         )
-        val body = httpGet(url) ?: return podcastEpisodesCache[podcastSlug]?.value.orEmpty()
+        val body = httpGet(url) ?: return cachedFallback?.let {
+            FetchOutcome.Success(it)
+        } ?: FetchOutcome.NetworkFailure
         val parsed = try {
             WeBeAutoParser.parseEpisodesJson(body)
         } catch (_: Exception) {
-            return podcastEpisodesCache[podcastSlug]?.value.orEmpty()
+            return cachedFallback?.let { FetchOutcome.Success(it) } ?: FetchOutcome.NetworkFailure
         }
         indexEpisodes(parsed)
         podcastEpisodesCache[podcastSlug] = TimedValue(parsed, System.currentTimeMillis())
-        return parsed
+        return FetchOutcome.Success(parsed)
     }
 
     private fun fetchEpisodesForSchool(schoolSlug: String): List<AutoEpisode> {
+        return when (val outcome = fetchEpisodesForSchoolOutcome(schoolSlug)) {
+            is FetchOutcome.Success -> outcome.value
+            FetchOutcome.NetworkFailure -> emptyList()
+        }
+    }
+
+    private fun fetchEpisodesForSchoolOutcome(schoolSlug: String): FetchOutcome<List<AutoEpisode>> {
         val now = System.currentTimeMillis()
-        schoolEpisodesCache[schoolSlug]?.let { cached ->
+        val cachedFallback = schoolEpisodesCache[schoolSlug]?.let { cached ->
             if (now - cached.fetchedAtMs < CATALOG_CACHE_TTL_MS) {
-                return cached.value
+                return FetchOutcome.Success(cached.value)
             }
+            cached.value
         }
         val encoded = URLEncoder.encode(schoolSlug, Charsets.UTF_8.name())
         val url = buildEpisodesUrl(
             pageSize = 50,
             extraFilter = "filters%5Bschools%5D%5Bslug%5D%5B%24eq%5D=$encoded"
         )
-        val body = httpGet(url) ?: return schoolEpisodesCache[schoolSlug]?.value.orEmpty()
+        val body = httpGet(url) ?: return cachedFallback?.let {
+            FetchOutcome.Success(it)
+        } ?: FetchOutcome.NetworkFailure
         val parsed = try {
             WeBeAutoParser.parseEpisodesJson(body)
         } catch (_: Exception) {
-            return schoolEpisodesCache[schoolSlug]?.value.orEmpty()
+            return cachedFallback?.let { FetchOutcome.Success(it) } ?: FetchOutcome.NetworkFailure
         }
         indexEpisodes(parsed)
         schoolEpisodesCache[schoolSlug] = TimedValue(parsed, System.currentTimeMillis())
-        return parsed
+        return FetchOutcome.Success(parsed)
     }
 
     private fun findOrFetchEpisode(slug: String): AutoEpisode? {

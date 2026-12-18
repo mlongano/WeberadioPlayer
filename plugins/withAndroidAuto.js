@@ -6,11 +6,13 @@ const {
   withAndroidManifest,
   withAppBuildGradle,
   withDangerousMod,
+  withMainActivity,
   withStringsXml,
 } = require('expo/config-plugins');
 
 const GRADLE_MARKER = '// [withAndroidAuto] Jetpack Media3 dependencies';
 const PROGUARD_MARKER = '# [withAndroidAuto] Keep Android Auto Media3 service and artwork provider';
+const MAIN_ACTIVITY_MARKER = '// [withAndroidAuto] Handle MEDIA_PLAY_FROM_SEARCH';
 const MEDIA3_VERSION = '1.9.1';
 
 const AUTO_SERVICE_NAME = 'radio.webe.app.auto.WeBeAutoMediaService';
@@ -143,6 +145,7 @@ function applyProguardRulesPatch(contents) {
   const rule = [
     PROGUARD_MARKER,
     '-keep class radio.webe.app.auto.** { *; }',
+    '-keep class radio.webe.app.bridge.WeBeAutoPlaybackCoordinator { *; }',
   ].join('\n');
 
   if (!base.trim()) {
@@ -150,6 +153,60 @@ function applyProguardRulesPatch(contents) {
   }
   const trimmedEnd = base.replace(/\s*$/, '');
   return `${trimmedEnd}\n\n${rule}\n`;
+}
+
+/**
+ * Route MEDIA_PLAY_FROM_SEARCH intents delivered to MainActivity (both cold
+ * launch via onCreate and warm launch via onNewIntent) to WeBeAutoSearchHandler.
+ */
+function applyMainActivityPatch(contents) {
+  if (contents.includes(MAIN_ACTIVITY_MARKER)) {
+    return contents;
+  }
+
+  const onCreatePattern = /super\.onCreate\([^)]*\)/;
+  if (!onCreatePattern.test(contents)) {
+    throw new Error('withAndroidAuto: Could not locate super.onCreate(...) in MainActivity.kt');
+  }
+
+  let patched = contents.replace(
+    onCreatePattern,
+    [
+      '$&',
+      `    ${MAIN_ACTIVITY_MARKER}`,
+      '    radio.webe.app.auto.WeBeAutoSearchHandler.handleIntent(this, intent)',
+    ].join('\n')
+  );
+
+  if (patched.includes('override fun onNewIntent(')) {
+    const onNewIntentPattern = /super\.onNewIntent\([^)]*\)/;
+    if (!onNewIntentPattern.test(patched)) {
+      throw new Error('withAndroidAuto: Could not locate super.onNewIntent(...) in MainActivity.kt');
+    }
+    patched = patched.replace(
+      onNewIntentPattern,
+      [
+        '$&',
+        '    radio.webe.app.auto.WeBeAutoSearchHandler.handleIntent(this, intent)',
+      ].join('\n')
+    );
+  } else {
+    const lastBraceIndex = patched.lastIndexOf('}');
+    if (lastBraceIndex < 0) {
+      throw new Error('withAndroidAuto: Could not locate closing brace in MainActivity.kt');
+    }
+    const methodBlock = [
+      '',
+      '  override fun onNewIntent(intent: android.content.Intent) {',
+      '    super.onNewIntent(intent)',
+      '    radio.webe.app.auto.WeBeAutoSearchHandler.handleIntent(this, intent)',
+      '  }',
+      '',
+    ].join('\n');
+    patched = `${patched.slice(0, lastBraceIndex)}${methodBlock}${patched.slice(lastBraceIndex)}`;
+  }
+
+  return patched;
 }
 
 function copyDirectoryFiles(srcDir, destDir, filterFn) {
@@ -204,10 +261,31 @@ const withAndroidAuto = (config) => {
 
   config = withStringsXml(config, (stringsConfig) => {
     stringsConfig.modResults = AndroidConfig.Strings.setStringItem(
-      [{ $: { name: 'webe_auto_notification_channel' }, _: 'WeBe Radio Auto' }],
+      [
+        { $: { name: 'webe_auto_notification_channel' }, _: 'WeBe Radio Auto' },
+        {
+          $: { name: 'webe_auto_error_network' },
+          _: 'Connessione assente. Verifica la rete e riprova.',
+        },
+        { $: { name: 'webe_auto_error_not_found' }, _: 'Contenuto non disponibile.' },
+        {
+          $: { name: 'webe_auto_error_playback' },
+          _: 'Impossibile avviare la riproduzione. Riprova.',
+        },
+      ],
       stringsConfig.modResults
     );
     return stringsConfig;
+  });
+
+  config = withMainActivity(config, (mainActivityConfig) => {
+    if (mainActivityConfig.modResults.language !== 'kt') {
+      throw new Error('withAndroidAuto: Expected Kotlin MainActivity.kt');
+    }
+    mainActivityConfig.modResults.contents = applyMainActivityPatch(
+      mainActivityConfig.modResults.contents
+    );
+    return mainActivityConfig;
   });
 
   config = withAppBuildGradle(config, (gradleConfig) => {
@@ -236,4 +314,5 @@ const plugin = createRunOncePlugin(withAndroidAuto, 'withAndroidAuto', '1.0.0');
 plugin.applyManifestPatch = applyManifestPatch;
 plugin.applyAppBuildGradlePatch = applyAppBuildGradlePatch;
 plugin.applyProguardRulesPatch = applyProguardRulesPatch;
+plugin.applyMainActivityPatch = applyMainActivityPatch;
 module.exports = plugin;

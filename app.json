@@ -2,7 +2,7 @@
   "expo": {
     "name": "WeBeRadioApp",
     "slug": "webe-radio-app",
-    "version": "5.5.0",
+    "version": "5.5.1",
     "orientation": "default",
     "icon": "./app/assets/logo.png",
     "scheme": "webe",
@@ -93,7 +93,8 @@
         }
       ],
       "./plugins/withIosPodDeploymentTarget.js",
-      "./plugins/withCarPlay.js"
+      "./plugins/withCarPlay.js",
+      "./plugins/withAndroidAuto.js"
     ],
     "experiments": {
       "typedRoutes": true

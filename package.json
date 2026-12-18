@@ -1,7 +1,7 @@
 {
   "name": "weberadioapp-expo",
   "main": "expo-router/entry",
-  "version": "5.5.0",
+  "version": "5.5.1",
   "scripts": {
     "start": "expo start --dev-client",
     "android": "expo run:android",

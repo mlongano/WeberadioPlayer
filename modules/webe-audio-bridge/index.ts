@@ -19,6 +19,7 @@ type BridgeEvents = {
 };
 
 interface NativeWeBeAudioBridge {
+  registerAppPlayer?(player: unknown): boolean;
   attachLiveMetadata(player: unknown): boolean;
   detachLiveMetadata(): void;
   notifyAppPlaybackStarted(): void;
@@ -42,6 +43,16 @@ const noopSubscription = { remove: () => {} };
 export const WeBeAudioBridge = {
   isAvailable(): boolean {
     return getNativeBridge() !== null;
+  },
+
+  registerAppPlayer(player: unknown): boolean {
+    const bridge = getNativeBridge();
+    if (!bridge || !player || typeof bridge.registerAppPlayer !== 'function') return false;
+    try {
+      return Boolean(bridge.registerAppPlayer(player));
+    } catch {
+      return false;
+    }
   },
 
   attachLiveMetadata(player: unknown): boolean {

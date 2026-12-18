@@ -4,6 +4,7 @@ const {
   applyManifestPatch,
   applyAppBuildGradlePatch,
   applyProguardRulesPatch,
+  applyMainActivityPatch,
 } = require('../withAndroidAuto');
 
 describe('withAndroidAuto config plugin', () => {
@@ -143,12 +144,39 @@ dependencies {
   });
 
   describe('applyProguardRulesPatch', () => {
-    it('adds Android Auto ProGuard keep rule once', () => {
+    it('adds Android Auto and coordinator ProGuard keep rules once', () => {
       const sample = '# existing rules\n-keep class foo.** { *; }\n';
       const patched = applyProguardRulesPatch(sample);
       expect(patched).toContain('-keep class radio.webe.app.auto.** { *; }');
+      expect(patched).toContain('-keep class radio.webe.app.bridge.WeBeAutoPlaybackCoordinator { *; }');
 
       const patchedTwice = applyProguardRulesPatch(patched);
+      expect(patchedTwice).toBe(patched);
+    });
+  });
+
+  describe('applyMainActivityPatch', () => {
+    const sampleMainActivity = `package radio.webe.app
+
+import android.os.Bundle
+import com.facebook.react.ReactActivity
+
+class MainActivity : ReactActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(null)
+  }
+}
+`;
+
+    it('wires MEDIA_PLAY_FROM_SEARCH in onCreate and adds onNewIntent idempotently', () => {
+      const patched = applyMainActivityPatch(sampleMainActivity);
+      expect(patched).toContain('radio.webe.app.auto.WeBeAutoSearchHandler.handleIntent(this, intent)');
+      expect(patched).toContain('override fun onNewIntent(intent: android.content.Intent)');
+      expect(
+        patched.match(/WeBeAutoSearchHandler\.handleIntent\(this, intent\)/g)
+      ).toHaveLength(2);
+
+      const patchedTwice = applyMainActivityPatch(patched);
       expect(patchedTwice).toBe(patched);
     });
   });
@@ -174,7 +202,7 @@ dependencies {
       }
     });
 
-    it('ships all 5 native Kotlin source files', () => {
+    it('ships all 6 native Kotlin source files and coordinator bridge wiring', () => {
       const kotlinDir = path.join(assetsRoot, 'java', 'radio', 'webe', 'app', 'auto');
       for (const file of [
         'WeBeAutoModels.kt',
@@ -182,6 +210,7 @@ dependencies {
         'WeBeAutoCatalog.kt',
         'WeBeLiveMetadataPlayer.kt',
         'WeBeAutoMediaService.kt',
+        'WeBeAutoSearchHandler.kt',
       ]) {
         expect(fs.existsSync(path.join(kotlinDir, file))).toBe(true);
       }
@@ -190,11 +219,30 @@ dependencies {
       expect(serviceSource).toContain('"Icy-MetaData" to "1"');
       expect(serviceSource).toContain('override fun onMetadata');
       expect(serviceSource).toContain('is IcyInfo');
-      expect(serviceSource).toContain('catalog.prewarm()');
+      expect(serviceSource).toContain('ensurePrewarmStarted');
       expect(serviceSource).toContain('enrichLiveCoverInBackground');
       expect(serviceSource).toContain('override fun onSubscribe');
       expect(serviceSource).toContain('notifyChildrenChanged');
+      expect(serviceSource).toContain('WeBeAutoPlaybackCoordinator');
+      expect(serviceSource).toContain('LIBRARY_ERROR_REPLICATION_MODE_NON_FATAL');
+      expect(serviceSource).toContain('android.media.browse.SEARCH_SUPPORTED');
+      expect(serviceSource).toContain('SessionError.ERROR_IO');
+      expect(serviceSource).toContain('yieldToAppPlayback');
       expect(serviceSource).not.toContain('DataSourceBitmapLoader(');
+
+      const searchHandlerSource = fs.readFileSync(
+        path.join(kotlinDir, 'WeBeAutoSearchHandler.kt'),
+        'utf8'
+      );
+      expect(searchHandlerSource).toContain('MEDIA_PLAY_FROM_SEARCH');
+      expect(searchHandlerSource).toContain('MediaController');
+
+      const livePlayerSource = fs.readFileSync(
+        path.join(kotlinDir, 'WeBeLiveMetadataPlayer.kt'),
+        'utf8'
+      );
+      expect(livePlayerSource).toContain('override fun isCommandAvailable');
+      expect(livePlayerSource).toContain('override fun play()');
 
       const catalogSource = fs.readFileSync(path.join(kotlinDir, 'WeBeAutoCatalog.kt'), 'utf8');
       expect(catalogSource).toContain('fun enrichLiveTrackInfo');
@@ -204,10 +252,45 @@ dependencies {
       expect(catalogSource).toContain('filters%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true');
       expect(catalogSource).toContain('isValidBrowsableId');
       expect(catalogSource).toContain('MEDIA_ID_SUGGESTED_ROOT');
+      expect(catalogSource).toContain('CatalogChildrenResult');
       expect(catalogSource).not.toContain('.setFolderType(');
 
       const artworkSource = fs.readFileSync(path.join(kotlinDir, 'WeBeArtworkContentProvider.kt'), 'utf8');
       expect(artworkSource).toContain('mode != "r" && mode != "rt"');
+      expect(artworkSource).toMatch(/fun fallbackArtworkUri[\s\S]*SCHEME_CONTENT/);
+
+      const bridgeDir = path.resolve(
+        __dirname,
+        '..',
+        '..',
+        'modules',
+        'webe-audio-bridge',
+        'android',
+        'src',
+        'main',
+        'java',
+        'radio',
+        'webe',
+        'app',
+        'bridge'
+      );
+      const coordinatorSource = fs.readFileSync(
+        path.join(bridgeDir, 'WeBeAutoPlaybackCoordinator.kt'),
+        'utf8'
+      );
+      expect(coordinatorSource).toContain('fun registerAppPlayer');
+      expect(coordinatorSource).toContain('fun notifyAutoPlaybackStarted');
+      expect(coordinatorSource).toContain('fun notifyAppPlaybackStarted');
+      expect(coordinatorSource).toContain('fun setAutoPlaybackListener');
+      expect(coordinatorSource).not.toContain('radio.webe.app.auto');
+
+      const bridgeModuleSource = fs.readFileSync(
+        path.join(bridgeDir, 'WeBeAudioBridgeModule.kt'),
+        'utf8'
+      );
+      expect(bridgeModuleSource).toContain('Function("registerAppPlayer")');
+      expect(bridgeModuleSource).toContain('WeBeAutoPlaybackCoordinator.notifyAppPlaybackStarted()');
+      expect(bridgeModuleSource).toContain('WeBeAutoPlaybackCoordinator.setAutoPlaybackListener');
     });
   });
 });

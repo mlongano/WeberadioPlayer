@@ -45,6 +45,10 @@ internal class WeBeLiveMetadataPlayer(
         return super.getMediaMetadata()
     }
 
+    override fun isCommandAvailable(command: Int): Boolean {
+        return availableCommands.contains(command)
+    }
+
     override fun getAvailableCommands(): Player.Commands {
         val commands = super.getAvailableCommands()
         if (!isPlayingLiveStream()) {
@@ -55,6 +59,13 @@ internal class WeBeLiveMetadataPlayer(
             .remove(Player.COMMAND_SEEK_BACK)
             .remove(Player.COMMAND_SEEK_FORWARD)
             .build()
+    }
+
+    override fun play() {
+        if (playbackState == Player.STATE_IDLE && currentMediaItem != null) {
+            prepare()
+        }
+        super.play()
     }
 
     fun updateLiveMetadata(metadata: MediaMetadata?) {

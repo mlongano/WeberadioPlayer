@@ -127,6 +127,7 @@ export class ExpoAudioEngine implements AudioEngine {
         }
       );
       this.player = player;
+      WeBeAudioBridge.registerAppPlayer(player);
     }
     return this.player;
   }
@@ -146,6 +147,7 @@ export class ExpoAudioEngine implements AudioEngine {
     }
 
     const player = this.ensurePlayer();
+    WeBeAudioBridge.registerAppPlayer(player);
     this.lastMetadata = metadata;
     this.lastControls = controls;
     this.isCurrentSourceLive = Boolean(source.isLiveStream);
@@ -182,6 +184,7 @@ export class ExpoAudioEngine implements AudioEngine {
     this.ensureBridgeSubscriptions();
     WeBeAudioBridge.notifyAppPlaybackStarted();
     const player = this.ensurePlayer();
+    WeBeAudioBridge.registerAppPlayer(player);
 
     const nextMetadata = metadata ?? this.lastMetadata;
     const nextControls = controls ?? this.lastControls;
@@ -210,6 +213,13 @@ export class ExpoAudioEngine implements AudioEngine {
   async stop(clearLockScreen = true): Promise<void> {
     if (!this.player) return;
     this.player.pause();
+    if (Platform.OS === 'android' && this.isCurrentSourceLive) {
+      try {
+        this.player.replace(null);
+      } catch {
+        // Ignore if player is already cleared or released.
+      }
+    }
     WeBeAudioBridge.detachLiveMetadata();
     if (this.isLockScreenActive) {
       if (clearLockScreen) {
@@ -266,6 +276,10 @@ export class ExpoAudioEngine implements AudioEngine {
     return () => {
       this.externalPlaybackListeners.delete(listener);
     };
+  }
+
+  shouldClearLockScreenOnExternalYield(): boolean {
+    return Platform.OS === 'android';
   }
 
   subscribeStatus(listener: (status: AudioEngineStatus) => void): () => void {

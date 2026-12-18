@@ -6,7 +6,10 @@ import {
 } from '../audio/AudioEngine';
 import { SongMetadata } from '../IcecastMetadataService';
 
-function createMockEngine(options?: { supportsNativeTimedMetadata?: boolean }) {
+function createMockEngine(options?: {
+  supportsNativeTimedMetadata?: boolean;
+  shouldClearLockScreenOnExternalYield?: boolean;
+}) {
   let statusListener: ((status: AudioEngineStatus) => void) | null = null;
   let timedMetadataListener: ((rawTitle: string) => void) | null = null;
   let externalPlaybackListener: (() => void) | null = null;
@@ -45,6 +48,9 @@ function createMockEngine(options?: { supportsNativeTimedMetadata?: boolean }) {
         }
       };
     }),
+    shouldClearLockScreenOnExternalYield: jest.fn(
+      () => options?.shouldClearLockScreenOnExternalYield ?? false
+    ),
     dispose: jest.fn(),
   };
 
@@ -824,6 +830,57 @@ describe('AudioManager', () => {
     expect(service.stopPolling).toHaveBeenCalled();
     expect(engine.stop).toHaveBeenCalledWith(false);
     expect(manager.getSnapshot().isPlaying).toBe(false);
+  });
+
+  it('clears Lock Screen when external Android Auto playback starts while radio is playing', async () => {
+    const { engine, emitExternalPlayback } = createMockEngine({
+      supportsNativeTimedMetadata: true,
+      shouldClearLockScreenOnExternalYield: true,
+    });
+    const { service } = createMockMetadataService();
+    const manager = new AudioManager(engine, service, { debounceMs: 0 });
+
+    await manager.playRadio(radioSource);
+    expect(manager.getSnapshot().isPlaying).toBe(true);
+
+    emitExternalPlayback();
+    await Promise.resolve();
+
+    expect(service.setNativeSyncMode).toHaveBeenCalledWith(false);
+    expect(service.stopPolling).toHaveBeenCalled();
+    expect(engine.stop).toHaveBeenCalledWith(true);
+    expect(manager.getSnapshot().isPlaying).toBe(false);
+  });
+
+  it('still calls engine.stop(true) on Android Auto yield even when phone player is paused or buffering', async () => {
+    const { engine, emitExternalPlayback, emitStatus } = createMockEngine({
+      supportsNativeTimedMetadata: true,
+      shouldClearLockScreenOnExternalYield: true,
+    });
+    const { service } = createMockMetadataService();
+    const manager = new AudioManager(engine, service, { debounceMs: 0 });
+
+    // Even before playback starts (paused/idle), Android clears any stale AudioControlsService session.
+    emitExternalPlayback();
+    await Promise.resolve();
+    expect(engine.stop).toHaveBeenCalledWith(true);
+
+    engine.stop.mockClear();
+    await manager.playRadio(radioSource);
+    emitStatus({
+      isPlaying: false,
+      isBuffering: true,
+      isLoaded: false,
+      currentTime: 0,
+      duration: 0,
+      didJustFinish: false,
+    });
+    emitExternalPlayback();
+    await Promise.resolve();
+
+    expect(engine.stop).toHaveBeenCalledWith(true);
+    expect(manager.getSnapshot().isPlaying).toBe(false);
+    expect(manager.getSnapshot().isBuffering).toBe(false);
   });
 
   it('triggers stall recovery when radio stays isPlaying=true with isBuffering=true or frozen currentTime, using cache-busted URL', async () => {

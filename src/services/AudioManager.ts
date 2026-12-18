@@ -194,45 +194,54 @@ export class AudioManager {
       }) ?? null;
     this.externalPlaybackUnsubscribe =
       engine.subscribeExternalPlayback?.(() => {
-        if (this.state.isPlaying) {
+        if (
+          this.state.isPlaying ||
+          this.state.isBuffering ||
+          this.pendingPlay ||
+          Boolean(this.engine?.shouldClearLockScreenOnExternalYield?.())
+        ) {
           void this.yieldToExternalPlayback();
         }
       }) ?? null;
   }
 
   private async yieldToExternalPlayback(): Promise<void> {
-    if (!this.state.isPlaying) return;
+    const clearLockScreen = Boolean(this.getEngine().shouldClearLockScreenOnExternalYield?.());
+    const wasActive = this.state.isPlaying || this.state.isBuffering || this.pendingPlay;
+    if (!wasActive && !clearLockScreen) return;
 
     this.clearPendingPlay();
     this.clearReconnectTimers();
     this.reconnectAttempts = 0;
 
-    if (isRadioSource(this.state.currentSource)) {
-      this.pendingInitialSeek = null;
-      this.lastRadioStatusTime = 0;
-      this.metadataService.setNativeSyncMode?.(false);
-      this.metadataService.stopPolling();
-      this.loadedSourceId = null;
-      this.state = {
-        ...this.state,
-        isPlaying: false,
-        isBuffering: false,
-        currentTime: 0,
-        duration: 0,
-      };
-    } else {
-      this.pendingInitialSeek = null;
-      this.persistCurrentPodcastProgress(true);
-      this.state = {
-        ...this.state,
-        isPlaying: false,
-        isBuffering: false,
-      };
-    }
+    if (wasActive) {
+      if (isRadioSource(this.state.currentSource)) {
+        this.pendingInitialSeek = null;
+        this.lastRadioStatusTime = 0;
+        this.metadataService.setNativeSyncMode?.(false);
+        this.metadataService.stopPolling();
+        this.loadedSourceId = null;
+        this.state = {
+          ...this.state,
+          isPlaying: false,
+          isBuffering: false,
+          currentTime: 0,
+          duration: 0,
+        };
+      } else {
+        this.pendingInitialSeek = null;
+        this.persistCurrentPodcastProgress(true);
+        this.state = {
+          ...this.state,
+          isPlaying: false,
+          isBuffering: false,
+        };
+      }
 
-    this.emitChange();
+      this.emitChange();
+    }
     try {
-      await this.getEngine().stop(false);
+      await this.getEngine().stop(clearLockScreen);
     } catch (error) {
       if (__DEV__) console.log('Error yielding playback to external player:', error);
     }

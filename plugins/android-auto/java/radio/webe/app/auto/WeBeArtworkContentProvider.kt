@@ -221,7 +221,11 @@ class WeBeArtworkContentProvider : ContentProvider() {
         }
 
         fun fallbackArtworkUri(context: Context): Uri =
-            resourceUri(context, R.drawable.webe_auto_artwork)
+            Uri.Builder()
+                .scheme(ContentResolver.SCHEME_CONTENT)
+                .authority(authority(context))
+                .appendPath("fallback")
+                .build()
 
         fun buildArtworkUri(context: Context, remoteUrl: String?): Uri {
             if (!isSafeRemoteArtworkUrl(remoteUrl)) {
