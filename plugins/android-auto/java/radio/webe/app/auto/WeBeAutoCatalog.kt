@@ -45,6 +45,9 @@ class WeBeAutoCatalog(private val context: Context) {
     private var schoolsCache: TimedValue<List<AutoSchool>>? = null
     private var liveInfoCache: TimedValue<LiveTrackInfo>? = null
 
+    @Volatile
+    private var activeInBandLiveTrack: LiveTrackInfo? = null
+
     private val podcastEpisodesCache = ConcurrentHashMap<String, TimedValue<List<AutoEpisode>>>()
     private val schoolEpisodesCache = ConcurrentHashMap<String, TimedValue<List<AutoEpisode>>>()
     private val coverCache = ConcurrentHashMap<String, String>()
@@ -120,11 +123,11 @@ class WeBeAutoCatalog(private val context: Context) {
                     recordEpisodeQueue(MEDIA_ID_SUGGESTED_ROOT, recent)
                 }
                 CatalogChildrenResult.Success(
-                    listOf(buildLiveMediaItem(fetchLiveTrackInfo())) + recent.map { buildEpisodeMediaItem(it) }
+                    listOf(buildLiveMediaItem(getCurrentLiveTrackInfo())) + recent.map { buildEpisodeMediaItem(it) }
                 )
             }
             parentId == MEDIA_ID_TAB_LIVE ->
-                CatalogChildrenResult.Success(listOf(buildLiveMediaItem(fetchLiveTrackInfo())))
+                CatalogChildrenResult.Success(listOf(buildLiveMediaItem(getCurrentLiveTrackInfo())))
             parentId == MEDIA_ID_TAB_RECENT -> when (val outcome = fetchRecentEpisodesOutcome()) {
                 is FetchOutcome.Success -> {
                     recordEpisodeQueue(MEDIA_ID_TAB_RECENT, outcome.value)
@@ -488,10 +491,21 @@ class WeBeAutoCatalog(private val context: Context) {
         return enriched
     }
 
+    fun clearActiveInBandLiveTrack() {
+        synchronized(cacheLock) {
+            activeInBandLiveTrack = null
+        }
+    }
+
+    fun getCurrentLiveTrackInfo(): LiveTrackInfo? {
+        return activeInBandLiveTrack ?: fetchLiveTrackInfo()
+    }
+
     fun buildLiveTrackInfoFromIcyTitle(rawTitle: String, listeners: Int = 0): LiveTrackInfo? {
         val parsed = WeBeAutoParser.parseIcyStreamTitle(rawTitle, listeners) ?: return null
         val enriched = parsed.copy(coverUrl = cachedCoverFor(parsed.artist, parsed.title))
         synchronized(cacheLock) {
+            activeInBandLiveTrack = enriched
             liveInfoCache = TimedValue(enriched, System.currentTimeMillis())
         }
         return enriched
@@ -512,6 +526,10 @@ class WeBeAutoCatalog(private val context: Context) {
         val coverUrl = fetchItunesCoverUrl(liveInfo.artist, liveInfo.title)
         val enriched = liveInfo.copy(coverUrl = coverUrl)
         synchronized(cacheLock) {
+            val active = activeInBandLiveTrack
+            if (active != null && active.title == liveInfo.title && active.artist == liveInfo.artist) {
+                activeInBandLiveTrack = enriched
+            }
             val cached = liveInfoCache?.value
             if (cached == null || (cached.title == liveInfo.title && cached.artist == liveInfo.artist)) {
                 liveInfoCache = TimedValue(enriched, System.currentTimeMillis())
@@ -924,9 +942,11 @@ class WeBeAutoCatalog(private val context: Context) {
         }
         val url = "${WeBeAutoParser.DEFAULT_STRAPI_BASE_URL}/api/podcasts" +
             "?pagination%5Bpage%5D=1&pagination%5BpageSize%5D=50&sort%5B0%5D=date%3Adesc" +
-            "&fields%5B0%5D=title&fields%5B1%5D=slug&fields%5B2%5D=description" +
+            "&fields%5B0%5D=title&fields%5B1%5D=slug&fields%5B2%5D=description&fields%5B3%5D=date" +
             "&populate%5Bcover%5D%5Bfields%5D%5B0%5D=url" +
             "&populate%5Bschools%5D%5Bfields%5D%5B0%5D=name&populate%5Bschools%5D%5Bfields%5D%5B1%5D=short_name" +
+            "&populate%5Bepisodes%5D%5Bfields%5D%5B0%5D=date" +
+            "&populate%5Bepisodes%5D%5Bfilters%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true" +
             "&filters%5Bepisodes%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true"
         val body = httpGet(url) ?: return cachedFallback?.let {
             FetchOutcome.Success(it)
@@ -959,8 +979,11 @@ class WeBeAutoCatalog(private val context: Context) {
             cached?.value
         }
         val url = "${WeBeAutoParser.DEFAULT_STRAPI_BASE_URL}/api/schools" +
-            "?pagination%5Bpage%5D=1&pagination%5BpageSize%5D=50&sort%5B0%5D=name%3Aasc" +
-            "&fields%5B0%5D=name&fields%5B1%5D=short_name&fields%5B2%5D=slug" +
+            "?pagination%5Bpage%5D=1&pagination%5BpageSize%5D=50&sort%5B0%5D=sort_order%3Aasc" +
+            "&fields%5B0%5D=name&fields%5B1%5D=short_name&fields%5B2%5D=slug&fields%5B3%5D=sort_order" +
+            "&populate%5Bepisodes%5D%5Bfields%5D%5B0%5D=date" +
+            "&populate%5Bepisodes%5D%5Bfilters%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true" +
+            "&populate%5Bepisodes%5D%5Bsort%5D%5B0%5D=date%3Adesc" +
             "&populate%5Blogo%5D%5Bfields%5D%5B0%5D=url" +
             "&filters%5Bepisodes%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true"
         val body = httpGet(url) ?: return cachedFallback?.let {

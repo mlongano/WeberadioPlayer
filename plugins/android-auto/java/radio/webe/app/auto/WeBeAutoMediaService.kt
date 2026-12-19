@@ -113,6 +113,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
             if (mediaItem?.mediaId == WeBeAutoCatalog.MEDIA_ID_LIVE_WEBE) {
                 hasReceivedInBandIcy = false
                 lastInBandRawTitle = null
+                catalog.clearActiveInBandLiveTrack()
                 refreshLiveMetadataAsync(forceRefresh = true)
                 if (exoPlayer.isPlaying) {
                     startLivePolling()
@@ -121,6 +122,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
             } else {
                 hasReceivedInBandIcy = false
                 lastInBandRawTitle = null
+                catalog.clearActiveInBandLiveTrack()
                 liveMetadataPlayer.updateLiveMetadata(null)
                 stopLivePolling()
                 if (exoPlayer.isPlaying) {
@@ -152,6 +154,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
                         val info = catalog.buildLiveTrackInfoFromIcyTitle(rawTitle) ?: return@submit
                         val mediaMetadata = catalog.buildLiveMediaMetadata(info)
                         liveMetadataPlayer.updateLiveMetadata(mediaMetadata)
+                        notifyLiveTabChanged()
                         backgroundExecutor.execute { enrichLiveCoverInBackground(info) }
                     } catch (_: Exception) {
                         // Keep existing metadata if cover enrichment fails.
@@ -303,6 +306,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
             if (exoPlayer.playWhenReady || exoPlayer.isPlaying) {
                 exoPlayer.playWhenReady = false
                 if (liveMetadataPlayer.isPlayingLiveStream()) {
+                    catalog.clearActiveInBandLiveTrack()
                     exoPlayer.stop()
                 }
             }
@@ -369,6 +373,16 @@ class WeBeAutoMediaService : MediaLibraryService() {
         progressSaveFuture = null
     }
 
+    private fun notifyLiveTabChanged() {
+        mainHandler.post {
+            mediaLibrarySession?.notifyChildrenChanged(
+                WeBeAutoCatalog.MEDIA_ID_TAB_LIVE,
+                1,
+                null
+            )
+        }
+    }
+
     private fun refreshLiveMetadataAsync(forceRefresh: Boolean) {
         backgroundExecutor.execute {
             try {
@@ -379,6 +393,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
                 val info = catalog.fetchLiveTrackInfo(forceRefresh = forceRefresh)
                 val metadata = catalog.buildLiveMediaMetadata(info)
                 liveMetadataPlayer.updateLiveMetadata(metadata)
+                notifyLiveTabChanged()
                 if (info != null) {
                     enrichLiveCoverInBackground(info)
                 }
@@ -398,11 +413,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
                 val currentTitle = liveMetadataPlayer.mediaMetadata.title?.toString()
                 if (currentTitle == info.title) {
                     liveMetadataPlayer.updateLiveMetadata(catalog.buildLiveMediaMetadata(enriched))
-                    mediaLibrarySession?.notifyChildrenChanged(
-                        WeBeAutoCatalog.MEDIA_ID_TAB_LIVE,
-                        1,
-                        null
-                    )
+                    notifyLiveTabChanged()
                 }
             }
         } catch (_: Exception) {

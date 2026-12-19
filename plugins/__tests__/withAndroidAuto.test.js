@@ -228,6 +228,7 @@ class MainActivity : ReactActivity() {
       expect(serviceSource).toContain('android.media.browse.SEARCH_SUPPORTED');
       expect(serviceSource).toContain('SessionError.ERROR_IO');
       expect(serviceSource).toContain('yieldToAppPlayback');
+      expect(serviceSource).toContain('notifyLiveTabChanged()');
       expect(serviceSource).not.toContain('DataSourceBitmapLoader(');
 
       const searchHandlerSource = fs.readFileSync(
@@ -260,12 +261,25 @@ class MainActivity : ReactActivity() {
         expect(livePlayerSource).toContain(`override fun ${callback}(`);
       }
 
+      const modelsSource = fs.readFileSync(
+        path.join(kotlinDir, 'WeBeAutoModels.kt'),
+        'utf8'
+      );
+      expect(modelsSource).toContain('extractLatestEpisodeDate');
+      expect(modelsSource).toContain('latestEpisodeDate');
+      expect(modelsSource).toContain('sortOrder');
+      expect(modelsSource).toMatch(/compareByDescending<AutoPodcast>[\s\S]*latestEpisodeDate/);
+      expect(modelsSource).toMatch(/compareByDescending<AutoSchool>[\s\S]*latestEpisodeDate/);
+
       const catalogSource = fs.readFileSync(path.join(kotlinDir, 'WeBeAutoCatalog.kt'), 'utf8');
       expect(catalogSource).toContain('fun enrichLiveTrackInfo');
       expect(catalogSource).toContain('httpGetNetwork');
       expect(catalogSource).toContain('readHttpCache');
       expect(catalogSource).toContain('filters%5Bepisodes%5D%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true');
       expect(catalogSource).toContain('filters%5Baudio%5D%5Bid%5D%5B%24notNull%5D=true');
+      expect(catalogSource).toContain('populate%5Bepisodes%5D%5Bfields%5D%5B0%5D=date');
+      expect(catalogSource).toContain('fun getCurrentLiveTrackInfo');
+      expect(catalogSource).toContain('fun clearActiveInBandLiveTrack');
       expect(catalogSource).toContain('isValidBrowsableId');
       expect(catalogSource).toContain('MEDIA_ID_SUGGESTED_ROOT');
       expect(catalogSource).toContain('CatalogChildrenResult');

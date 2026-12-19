@@ -21,14 +21,18 @@ data class AutoPodcast(
     val title: String,
     val description: String,
     val artworkUrl: String?,
-    val schoolName: String
+    val schoolName: String,
+    val date: String = "",
+    val latestEpisodeDate: String = ""
 )
 
 data class AutoSchool(
     val slug: String,
     val name: String,
     val shortName: String,
-    val artworkUrl: String?
+    val artworkUrl: String?,
+    val sortOrder: Int = Int.MAX_VALUE,
+    val latestEpisodeDate: String = ""
 )
 
 data class LiveTrackInfo(
@@ -160,6 +164,8 @@ object WeBeAutoParser {
             if (slug.isEmpty() || title.isEmpty()) continue
 
             val description = optNonNullString(obj, "description")
+            val date = optNonNullString(obj, "date")
+            val latestEpisodeDate = extractLatestEpisodeDate(obj.optJSONArray("episodes"))
             val coverObj = obj.optJSONObject("cover")
             val artworkUrl = resolveMediaUrl(strapiBaseUrl, optNullableString(coverObj, "url"))
                 ?.takeIf { isRasterImageUrl(it) }
@@ -171,12 +177,18 @@ object WeBeAutoParser {
                     title = title,
                     description = description,
                     artworkUrl = artworkUrl,
-                    schoolName = schoolName
+                    schoolName = schoolName,
+                    date = date,
+                    latestEpisodeDate = latestEpisodeDate
                 )
             )
         }
 
-        return result
+        return result.sortedWith(
+            compareByDescending<AutoPodcast> { it.latestEpisodeDate.ifEmpty { it.date } }
+                .thenByDescending { it.date }
+                .thenBy { it.title.lowercase() }
+        )
     }
 
     fun parseSchoolsJson(
@@ -193,6 +205,12 @@ object WeBeAutoParser {
             if (slug.isEmpty() || name.isEmpty()) continue
 
             val shortName = optNonNullString(obj, "short_name").ifEmpty { name }
+            val sortOrder = if (obj.has("sort_order") && !obj.isNull("sort_order")) {
+                obj.optInt("sort_order", Int.MAX_VALUE)
+            } else {
+                Int.MAX_VALUE
+            }
+            val latestEpisodeDate = extractLatestEpisodeDate(obj.optJSONArray("episodes"))
             val logoObj = obj.optJSONObject("logo")
             val artworkUrl = resolveMediaUrl(strapiBaseUrl, optNullableString(logoObj, "url"))
                 ?.takeIf { isRasterImageUrl(it) }
@@ -202,12 +220,18 @@ object WeBeAutoParser {
                     slug = slug,
                     name = name,
                     shortName = shortName,
-                    artworkUrl = artworkUrl
+                    artworkUrl = artworkUrl,
+                    sortOrder = sortOrder,
+                    latestEpisodeDate = latestEpisodeDate
                 )
             )
         }
 
-        return result
+        return result.sortedWith(
+            compareByDescending<AutoSchool> { it.latestEpisodeDate }
+                .thenBy { it.sortOrder }
+                .thenBy { it.shortName.lowercase() }
+        )
     }
 
     fun parseIcyStreamTitle(rawTitle: String, listeners: Int = 0): LiveTrackInfo? {
@@ -269,6 +293,18 @@ object WeBeAutoParser {
             }
         }
         return firstValid
+    }
+
+    private fun extractLatestEpisodeDate(episodes: JSONArray?): String {
+        if (episodes == null) return ""
+        var latest = ""
+        for (i in 0 until episodes.length()) {
+            val date = optNonNullString(episodes.optJSONObject(i), "date")
+            if (date.isNotEmpty() && date > latest) {
+                latest = date
+            }
+        }
+        return latest
     }
 
     private fun extractFirstSchoolName(schools: JSONArray?): String {
