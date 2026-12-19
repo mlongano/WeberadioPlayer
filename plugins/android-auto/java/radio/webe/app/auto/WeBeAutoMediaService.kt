@@ -258,7 +258,7 @@ class WeBeAutoMediaService : MediaLibraryService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!isPlaybackOngoing) {
+        if (!isPlaybackOngoing || !exoPlayer.isPlaying) {
             pauseAllPlayersAndStopSelf()
         }
     }
@@ -301,10 +301,9 @@ class WeBeAutoMediaService : MediaLibraryService() {
             stopProgressSaving()
             saveCurrentEpisodePositionOnMain()
             if (exoPlayer.playWhenReady || exoPlayer.isPlaying) {
+                exoPlayer.playWhenReady = false
                 if (liveMetadataPlayer.isPlayingLiveStream()) {
                     exoPlayer.stop()
-                } else {
-                    exoPlayer.pause()
                 }
             }
         }

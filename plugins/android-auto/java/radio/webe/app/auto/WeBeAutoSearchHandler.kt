@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object WeBeAutoSearchHandler {
     const val ACTION_MEDIA_PLAY_FROM_SEARCH = "android.media.action.MEDIA_PLAY_FROM_SEARCH"
     private const val RELEASE_TIMEOUT_MS = 10_000L
+    private const val RELEASE_AFTER_PLAYING_DELAY_MS = 1_500L
 
     fun handleIntent(context: Context, intent: Intent?): Boolean {
         if (intent?.action != ACTION_MEDIA_PLAY_FROM_SEARCH) {
@@ -48,11 +49,14 @@ object WeBeAutoSearchHandler {
                 val mainHandler = Handler(Looper.getMainLooper())
                 val released = AtomicBoolean(false)
                 lateinit var timeoutRunnable: Runnable
+                var delayedReleaseRunnable: Runnable? = null
                 lateinit var listener: Player.Listener
 
                 val releaseOnce = {
                     if (released.compareAndSet(false, true)) {
                         mainHandler.removeCallbacks(timeoutRunnable)
+                        delayedReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
+                        delayedReleaseRunnable = null
                         try {
                             controller.removeListener(listener)
                         } catch (_: Exception) {
@@ -64,8 +68,10 @@ object WeBeAutoSearchHandler {
 
                 listener = object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        if (isPlaying) {
-                            releaseOnce()
+                        if (isPlaying && delayedReleaseRunnable == null) {
+                            val runnable = Runnable { releaseOnce() }
+                            delayedReleaseRunnable = runnable
+                            mainHandler.postDelayed(runnable, RELEASE_AFTER_PLAYING_DELAY_MS)
                         }
                     }
 

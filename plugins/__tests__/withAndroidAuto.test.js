@@ -236,6 +236,7 @@ class MainActivity : ReactActivity() {
       );
       expect(searchHandlerSource).toContain('MEDIA_PLAY_FROM_SEARCH');
       expect(searchHandlerSource).toContain('MediaController');
+      expect(searchHandlerSource).toContain('RELEASE_AFTER_PLAYING_DELAY_MS');
 
       const livePlayerSource = fs.readFileSync(
         path.join(kotlinDir, 'WeBeLiveMetadataPlayer.kt'),
@@ -243,6 +244,21 @@ class MainActivity : ReactActivity() {
       );
       expect(livePlayerSource).toContain('override fun isCommandAvailable');
       expect(livePlayerSource).toContain('override fun play()');
+      expect(livePlayerSource).not.toContain('by delegate');
+      for (const callback of [
+        'onPlaybackStateChanged',
+        'onIsPlayingChanged',
+        'onPlayWhenReadyChanged',
+        'onAvailableCommandsChanged',
+        'onPlayerError',
+        'onTimelineChanged',
+        'onMediaItemTransition',
+        'onPositionDiscontinuity',
+        'onEvents',
+        'onMediaMetadataChanged',
+      ]) {
+        expect(livePlayerSource).toContain(`override fun ${callback}(`);
+      }
 
       const catalogSource = fs.readFileSync(path.join(kotlinDir, 'WeBeAutoCatalog.kt'), 'utf8');
       expect(catalogSource).toContain('fun enrichLiveTrackInfo');
