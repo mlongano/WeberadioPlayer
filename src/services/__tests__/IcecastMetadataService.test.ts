@@ -559,3 +559,67 @@ describe('fetchNowPlaying', () => {
     }
   });
 });
+
+describe('live track transitions', () => {
+  const service = icecastMetadataService;
+  afterEach(() => {
+    service.clearCache();
+    jest.useRealTimers();
+  });
+
+  it('recovers timing on the next poll when Icecast changes before the metadata server', async () => {
+    jest.useFakeTimers();
+    let ready = false;
+    const fetchMock = jest.fn(async (url: string) => ({
+      ok: true,
+      json: async () => url.includes('status-json')
+        ? { icestats: { source: { title: 'Qui Danza - Giovanni Allevi' } } }
+        : url.includes('metadata.webe.radio')
+          ? { title: ready ? 'Qui Danza' : 'Previous', startedAt: Date.now() - 15000, durationSec: 200 }
+          : { results: [{ artworkUrl100: 'cover.jpg' }] },
+    }));
+    global.fetch = fetchMock as unknown as jest.Mock;
+    expect((await service.fetchNowPlaying())?.startedAt).toBeUndefined();
+    ready = true;
+    jest.advanceTimersByTime(10000);
+    expect(await service.fetchNowPlaying()).toMatchObject({
+      title: 'Qui Danza', durationSec: 200, startedAt: expect.any(Number), coverUrl: 'cover.jpg',
+    });
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes('itunes.apple.com'))).toHaveLength(1);
+  });
+
+  it('retains the native audio timestamp when a later poll supplies the duration', async () => {
+    jest.useFakeTimers();
+    const start = Date.now();
+    const raw = 'Easy Healing - Stefano Bollani';
+    global.fetch = jest.fn(async (url: string) => ({
+      ok: true,
+      json: async () => url.includes('status-json')
+        ? { icestats: { source: { title: raw } } }
+        : url.includes('metadata.webe.radio')
+          ? { title: 'Easy Healing', startedAt: start - 45000, durationSec: 566 }
+          : { results: [{ artworkUrl100: 'cover.jpg' }] },
+    })) as unknown as jest.Mock;
+    service.setNativeSyncMode(true);
+    await service.handleNativeTimedMetadata(raw);
+    jest.advanceTimersByTime(10000);
+    expect(await service.fetchNowPlaying()).toMatchObject({ durationSec: 566, startedAt: start });
+  });
+
+  it('publishes the new title before artwork loads and ignores late results for the previous song', async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    global.fetch = jest.fn(async (url: string) => {
+      if (url.includes('Slow')) await pending;
+      return { ok: true, json: async () => ({ results: [{ artworkUrl100: url.includes('Slow') ? 'a.jpg' : 'b.jpg' }] }) };
+    }) as unknown as jest.Mock;
+    await service.handleNativeTimedMetadata('Initial - Artist');
+    const slow = service.handleNativeTimedMetadata('Slow - Artist');
+    const during = service.getLastMetadata()?.title;
+    await service.handleNativeTimedMetadata('New - Artist');
+    finish();
+    await slow;
+    expect(service.getLastMetadata()).toMatchObject({ title: 'New', coverUrl: 'b.jpg' });
+    expect(during).toBe('Slow');
+  });
+});

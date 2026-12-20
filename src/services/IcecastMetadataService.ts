@@ -56,6 +56,10 @@ class IcecastMetadataService {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private lastFetchAt = 0;
   private inFlightFetch: Promise<SongMetadata | null> | null = null;
+  private trackRevision = 0;
+  private statusRequest = 0;
+  private timingCheckedAt = 0;
+  private nativeStartedAt?: number;
   private nativeSyncMode = false;
   private hasNativeTrackInSession = false;
   private lastPrefetchedRawTitle: string | null = null;
@@ -67,6 +71,7 @@ class IcecastMetadataService {
    */
   setNativeSyncMode(enabled: boolean): void {
     this.nativeSyncMode = enabled;
+    this.nativeStartedAt = undefined;
     this.hasNativeTrackInSession = false;
     this.lastPrefetchedRawTitle = null;
   }
@@ -199,11 +204,25 @@ class IcecastMetadataService {
   ): Promise<SongMetadata> {
     const parsed = this.parseIcyTitle(rawTitle);
 
-    // Create cache key
+    const revision = ++this.trackRevision;
+    const receivedAt = Date.now();
     const cacheKey = `${parsed.title}-${parsed.artist}`.toLowerCase();
     const isFreshTrack = rawTitle !== this.lastRawTitle;
     let trackInfo = this.trackInfoCache.get(cacheKey);
     const shouldFetchServerTiming = !options?.fromNativeTimedMetadata && isFreshTrack;
+    if (isFreshTrack) {
+      this.timingCheckedAt = receivedAt;
+      this.nativeStartedAt = options?.fromNativeTimedMetadata ? receivedAt : undefined;
+      // Never keep showing the previous song while a new cover is being looked up.
+      if (this.lastMetadata && !trackInfo) {
+        this.lastRawTitle = rawTitle;
+        this.lastMetadata = {
+          ...parsed, title: parsed.title || '', artist: parsed.artist || '',
+          coverUrl: DEFAULT_COVER_URL, listeners,
+        };
+        this.notifyListeners(this.lastMetadata);
+      }
+    }
 
     const [fetchedInfo, serverTiming] = await Promise.all([
       trackInfo === undefined
@@ -214,6 +233,7 @@ class IcecastMetadataService {
         : Promise.resolve(null),
     ]);
 
+    if (revision !== this.trackRevision && this.lastMetadata) return this.lastMetadata;
     if (trackInfo === undefined && fetchedInfo) {
       trackInfo = fetchedInfo;
       this.trackInfoCache.set(cacheKey, trackInfo);
@@ -227,14 +247,17 @@ class IcecastMetadataService {
       }
     }
 
-    const resolvedDurationSec = serverTiming?.durationSec ?? trackInfo?.durationSec ?? undefined;
+    // A retry can complete while the initial artwork lookup is still pending.
+    const current = this.lastRawTitle === rawTitle ? this.lastMetadata : null;
+    const resolvedDurationSec = current?.durationSec ?? serverTiming?.durationSec ?? trackInfo?.durationSec ?? undefined;
     let resolvedStartedAt: number | undefined;
     if (options?.fromNativeTimedMetadata) {
-      resolvedStartedAt = resolvedDurationSec ? Date.now() : undefined;
+      resolvedStartedAt = resolvedDurationSec ? receivedAt : undefined;
+    } else if (current?.startedAt) {
+      resolvedStartedAt = current.startedAt;
     } else if (serverTiming?.startedAt && resolvedDurationSec) {
       resolvedStartedAt = serverTiming.startedAt;
-    } else if (!isFreshTrack && this.lastMetadata?.startedAt && this.lastMetadata?.durationSec) {
-      resolvedStartedAt = this.lastMetadata.startedAt;
+
     }
 
     const hasValidTiming =
@@ -249,12 +272,13 @@ class IcecastMetadataService {
       album: parsed.album || '',
       year: parsed.year || '',
       coverUrl: trackInfo?.coverUrl || DEFAULT_COVER_URL,
-      listeners,
+      listeners: current?.listeners ?? listeners,
       ...(hasValidTiming
         ? { startedAt: resolvedStartedAt, durationSec: resolvedDurationSec }
         : {}),
     };
 
+    if (revision !== this.trackRevision) return metadata;
     this.lastRawTitle = rawTitle;
     this.lastMetadata = metadata;
     this.notifyListeners(metadata);
@@ -262,11 +286,30 @@ class IcecastMetadataService {
     return metadata;
   }
 
+  // Icecast can announce a track before the timing endpoint has switched.
+  // Retry only incomplete timing, without repeating artwork searches.
+  private async refreshTiming(): Promise<void> {
+    const current = this.lastMetadata;
+    if (!current || (current.startedAt && current.durationSec)) return;
+    if (Date.now() - this.timingCheckedAt < 5000) return;
+    this.timingCheckedAt = Date.now();
+    const revision = this.trackRevision;
+    const timing = await this.fetchServerTiming(current.title, current.artist);
+    if (!timing || revision !== this.trackRevision || !this.lastMetadata) return;
+    const key = `${current.title}-${current.artist}`.toLowerCase();
+    const durationSec = timing.durationSec ?? this.trackInfoCache.get(key)?.durationSec;
+    const startedAt = this.nativeStartedAt ?? timing.startedAt;
+    if (!startedAt || !durationSec) return;
+    this.lastMetadata = { ...this.lastMetadata, startedAt, durationSec };
+    this.notifyListeners(this.lastMetadata);
+  }
+
   /**
    * Fetch live track title and listener count from Icecast status-json.xsl.
    * Deduplicates unchanged track titles so cover art APIs are only queried on track change.
    */
   async fetchNowPlaying(): Promise<SongMetadata | null> {
+    const request = ++this.statusRequest;
     this.lastFetchAt = Date.now();
     const task = (async (): Promise<SongMetadata | null> => {
       try {
@@ -276,6 +319,7 @@ class IcecastMetadataService {
         }
 
         const data = (await response.json()) as IcecastStatusResponse;
+        if (request !== this.statusRequest) return this.lastMetadata;
         const rawSource = data?.icestats?.source;
         const sources = Array.isArray(rawSource)
           ? rawSource
@@ -292,6 +336,15 @@ class IcecastMetadataService {
           typeof primary?.listeners === 'number' && Number.isFinite(primary.listeners)
             ? primary.listeners
             : 0;
+
+        if (rawTitle && rawTitle === this.lastRawTitle && this.lastMetadata) {
+          if (this.lastMetadata.listeners !== listeners) {
+            this.lastMetadata = { ...this.lastMetadata, listeners };
+            this.notifyListeners(this.lastMetadata);
+          }
+          await this.refreshTiming();
+          return this.lastMetadata;
+        }
 
         if (this.nativeSyncMode && this.hasNativeTrackInSession) {
           if (this.lastMetadata && this.lastMetadata.listeners !== listeners) {
@@ -311,13 +364,6 @@ class IcecastMetadataService {
         }
 
         if (rawTitle && rawTitle !== 'WeBe Radio') {
-          if (rawTitle === this.lastRawTitle && this.lastMetadata) {
-            if (this.lastMetadata.listeners !== listeners) {
-              this.lastMetadata = { ...this.lastMetadata, listeners };
-              this.notifyListeners(this.lastMetadata);
-            }
-            return this.lastMetadata;
-          }
           return await this.processIcyMetadata(rawTitle, listeners);
         }
 
@@ -607,6 +653,10 @@ class IcecastMetadataService {
    * Clear cache and reset polling state
    */
   clearCache() {
+    this.trackRevision++;
+    this.statusRequest++;
+    this.nativeStartedAt = undefined;
+    this.timingCheckedAt = 0;
     this.trackInfoCache.clear();
     this.lastMetadata = null;
     this.lastRawTitle = null;
