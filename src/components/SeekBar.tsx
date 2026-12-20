@@ -2,6 +2,7 @@ import Slider from '@react-native-community/slider';
 import React from 'react';
 
 import {
+  Platform,
   View,
   Text,
   StyleSheet,
@@ -28,23 +29,27 @@ interface Props {
   showTotalDuration?: boolean;
 }
 
+// Android's native slider pads its track; pull it out so the track lines up with the text.
+const SLIDER_INSET = Platform.OS === 'android' ? 15 : 0;
+
 const baseStyles = StyleSheet.create({
   slider: {
-    marginTop: 0,
+    height: 28,
+    marginHorizontal: -SLIDER_INSET,
   },
   container: {
-    paddingLeft: 16,
-    paddingRight: 16,
-    paddingTop: 10,
+    paddingHorizontal: 22,
+    paddingTop: 6,
+    paddingBottom: 2,
   },
-  track: {
-    height: 2,
-    borderRadius: 1,
+  labels: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
   },
   text: {
     fontSize: 12,
-    textAlign: 'center',
-  }
+    fontVariant: ['tabular-nums'],
+  },
 });
 
 const SeekBar = ({
@@ -61,7 +66,7 @@ const SeekBar = ({
   const remaining = minutesAndSeconds(Math.max(0, safeLength - safePosition));
   const styles = {
     ...baseStyles,
-    text: { ...baseStyles.text, color: theme.colors.onBackground },
+    text: { ...baseStyles.text, color: theme.colors.onSurfaceVariant },
   };
   const rightLabel = showTotalDuration
     ? (safeLength > 0 ? formatDuration(safeLength) : '')
@@ -72,15 +77,6 @@ const SeekBar = ({
 
   return (
     <View style={styles.container}>
-      <View style={{ flexDirection: 'row' }}>
-        <Text style={styles.text} accessibilityLabel={`Tempo trascorso ${elapsed[0]} minuti ${elapsed[1]} secondi`}>
-          {showTotalDuration ? formatDuration(safePosition) : elapsed[0] + ':' + elapsed[1]}
-        </Text>
-        <View style={{ flex: 1 }} />
-        <Text style={[styles.text, showTotalDuration ? null : { width: 40 }]} accessibilityLabel={rightA11y}>
-          {rightLabel}
-        </Text>
-      </View>
       <Slider
         maximumValue={Math.max(safeLength, 1, safePosition + 1)}
         onSlidingStart={onSlidingStart}
@@ -91,7 +87,15 @@ const SeekBar = ({
         maximumTrackTintColor={theme.colors.surfaceVariant}
         thumbTintColor={theme.colors.primary}
         accessibilityLabel="Posizione brano"
-        />
+      />
+      <View style={styles.labels}>
+        <Text style={styles.text} accessibilityLabel={`Tempo trascorso ${elapsed[0]} minuti ${elapsed[1]} secondi`}>
+          {showTotalDuration ? formatDuration(safePosition) : elapsed[0] + ':' + elapsed[1]}
+        </Text>
+        <Text style={styles.text} accessibilityLabel={rightA11y}>
+          {rightLabel}
+        </Text>
+      </View>
     </View>
   );
 };

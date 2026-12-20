@@ -4,8 +4,11 @@ import { EpisodeQuery } from '../../src/api/types';
 import LoadingSpinner from '@/src/components/LoadingSpinner';
 import ErrorMessage from '@/src/components/ErrorMessage';
 import RandomEpisode from '@/src/components/RandomEpisode';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useTheme } from 'react-native-paper';
 
 const HomeScreen: React.FC = () => {
+  const { colors } = useTheme();
   const [episodes, setEpisodes] = useState<EpisodeQuery[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -32,9 +35,15 @@ const HomeScreen: React.FC = () => {
     fetchEpisodes();
   }, [fetchEpisodes]);
 
-  if (isLoading) return <LoadingSpinner />;
-  if (error) return <ErrorMessage message={error} onRetry={fetchEpisodes} />;
-  return <RandomEpisode episodes={episodes} />;
+  return (
+    <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: colors.background }}>
+      {isLoading
+        ? <LoadingSpinner />
+        : error
+          ? <ErrorMessage message={error} onRetry={fetchEpisodes} />
+          : <RandomEpisode episodes={episodes} />}
+    </SafeAreaView>
+  );
 };
 
 export default HomeScreen;

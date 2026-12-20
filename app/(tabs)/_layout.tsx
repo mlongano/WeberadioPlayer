@@ -1,36 +1,21 @@
 import React, { useCallback } from 'react';
-import FontAwesome from '@expo/vector-icons/FontAwesome';
-import { Link } from 'expo-router';
+import Feather from '@expo/vector-icons/Feather';
 import { BottomTabBar, BottomTabBarProps, Tabs } from 'expo-router/js-tabs';
-import { Pressable, View, type ColorValue } from 'react-native';
+import { View, type ColorValue } from 'react-native';
 import { useTheme } from 'react-native-paper';
 
 import MiniPlayer from '@/src/components/MiniPlayer';
 import { useClientOnlyValue } from '@/src/components/useClientOnlyValue';
-import { useNotificationPreferences } from '@/src/hooks/useNotificationPreferences';
 
-// You can explore the built-in icon families and icons on the web at https://icons.expo.fyi/
-function TabBarIcon(props: {
-  name: React.ComponentProps<typeof FontAwesome>['name'];
-  color: ColorValue | null | undefined;
-}) {
-  const iconColor =
-    props.color == null || typeof props.color === 'number'
-      ? undefined
-      : props.color;
-  return (
-    <FontAwesome
-      size={28}
-      style={{ marginBottom: -3 }}
-      name={props.name}
-      color={iconColor}
-    />
+function tabIcon(name: React.ComponentProps<typeof Feather>['name']) {
+  return ({ color }: { color: ColorValue | number | null | undefined }) => (
+    <Feather name={name} size={24} color={typeof color === 'string' ? color : undefined} />
   );
 }
 
 export default function TabLayout() {
   const theme = useTheme();
-  const { preferences: notificationPrefs } = useNotificationPreferences();
+
   const renderTabBar = useCallback(
     (props: BottomTabBarProps) => (
       <View>
@@ -64,41 +49,20 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'Player',
-          tabBarIcon: ({ color }) => (
-            <TabBarIcon name="play-circle" color={color} />
-          ),
-          headerRight: () => (
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Link href="/notifications" asChild>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Impostazioni notifiche"
-                >
-                  {({ pressed }) => (
-                    <FontAwesome
-                      name={notificationPrefs.enabled ? 'bell' : 'bell-o'}
-                      size={22}
-                      color={theme.colors.primary}
-                      style={{ marginRight: 16, opacity: pressed ? 0.5 : 1 }}
-                    />
-                  )}
-                </Pressable>
-              </Link>
-              <Link href="/about" asChild>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Informazioni sull'app"
-                >
-                  {({ pressed }) => (
-                    <FontAwesome
-                      name="info-circle"
-                      size={25}
-                      color={theme.colors.primary}
-                      style={{ marginRight: 15, opacity: pressed ? 0.5 : 1 }}
-                    />
-                  )}
-                </Pressable>
-              </Link>
+          headerShown: false,
+          tabBarIcon: ({ focused }) => (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+              {[6, 16, 24, 16, 6].map((height, index) => (
+                <View
+                  key={index}
+                  style={{
+                    width: 2,
+                    height,
+                    borderRadius: 1,
+                    backgroundColor: focused ? theme.colors.primary : theme.colors.onSurfaceVariant,
+                  }}
+                />
+              ))}
             </View>
           ),
         }}
@@ -107,32 +71,29 @@ export default function TabLayout() {
         name="ascolta"
         options={{
           title: 'Ascolta',
-          tabBarIcon: ({ color }) => (
-            <TabBarIcon name="headphones" color={color} />
-          ),
+          headerShown: false,
+          tabBarIcon: tabIcon('headphones'),
         }}
       />
       <Tabs.Screen
         name="podcasts"
         options={{
           title: 'Novità',
-          tabBarIcon: ({ color }) => <TabBarIcon name="podcast" color={color} />,
+          tabBarIcon: tabIcon('mic'),
         }}
       />
       <Tabs.Screen
         name="explore"
         options={{
           title: 'Ricerca',
-          tabBarIcon: ({ color }) => <TabBarIcon name="search" color={color} />,
+          tabBarIcon: tabIcon('search'),
         }}
       />
       <Tabs.Screen
         name="news"
         options={{
           title: 'Notizie',
-          tabBarIcon: ({ color }) => (
-            <TabBarIcon name="newspaper-o" color={color} />
-          ),
+          tabBarIcon: tabIcon('file-text'),
         }}
       />
     </Tabs>
