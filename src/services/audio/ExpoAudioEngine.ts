@@ -69,7 +69,9 @@ export class ExpoAudioEngine implements AudioEngine {
       this.initPromise = setAudioModeAsync({
         playsInSilentMode: true,
         shouldPlayInBackground: true,
-        interruptionMode: 'doNotMix',
+        // Persistent focus (AUDIOFOCUS_GAIN on Android): a radio is long-form audio, so the
+        // app paused when WeBe starts must not resume by itself when WeBe pauses.
+        interruptionMode: 'doNotMixPersistent',
         allowsRecording: false,
         shouldRouteThroughEarpiece: false,
       }).catch((error) => {
