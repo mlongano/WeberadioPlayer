@@ -148,7 +148,7 @@ describe('AudioManager', () => {
       expect.objectContaining({ id: 'webe-radio-stream', isLiveStream: true, type: 'radio' }),
       expect.objectContaining({ title: 'WeBe Radio', artist: 'WeBe Radio' }),
       { showSeekForward: false, showSeekBackward: false },
-      0.5
+      1
     );
     expect(service.startPolling).toHaveBeenCalledTimes(1);
     expect(manager.getSnapshot().isPlaying).toBe(true);
@@ -205,7 +205,7 @@ describe('AudioManager', () => {
       podcastSource,
       expect.objectContaining({ title: 'Episodio 1', artist: 'ITT Marconi' }),
       { showSeekForward: true, showSeekBackward: true },
-      0.5
+      1
     );
 
     emitStatus({
@@ -380,7 +380,7 @@ describe('AudioManager', () => {
       expect.objectContaining({ artwork: heroUrl }),
       expect.objectContaining({ artworkUrl: heroUrl }),
       { showSeekForward: false, showSeekBackward: false },
-      0.5
+      1
     );
 
     // Real track cover replaces hero fallback on Lock Screen

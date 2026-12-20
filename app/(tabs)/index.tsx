@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Image, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useTheme, Button, Text } from 'react-native-paper';
-import { useRouter } from 'expo-router';
+import Feather from '@expo/vector-icons/Feather';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useNotificationPreferences } from '@/src/hooks/useNotificationPreferences';
+import { useIsFocused, useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
 
 import AlbumArt from '@/src/components/AlbumArt';
@@ -14,6 +17,7 @@ import LiveProgressBar from '@/src/components/LiveProgressBar';
 
 import useSongMetadata from '@/src/hooks/useSongMetadata';
 import { useRadioPlayer } from '@/src/hooks/useRadioPlayer';
+import { useReduceMotion } from '@/src/hooks/useReduceMotion';
 import { getRadioStreamUrl } from '@/src/utils/config';
 import { audioManager, AudioSource } from '@/src/services/AudioManager';
 import { icecastMetadataService, isDefaultCoverUrl } from '@/src/services/IcecastMetadataService';
@@ -24,6 +28,9 @@ import { extractInternalPostSlug } from '@/src/utils/articleHelpers';
 export default function App(): React.JSX.Element {
   const theme = useTheme();
   const router = useRouter();
+  const focused = useIsFocused();
+  const { preferences } = useNotificationPreferences();
+  const reduceMotion = useReduceMotion();
   const { songMetadata, cover } = useSongMetadata();
   const [heroConfig, setHeroConfig] = useState<HeroConfig | null>(null);
   const [schools, setSchools] = useState<SchoolQuery[]>([]);
@@ -69,7 +76,7 @@ export default function App(): React.JSX.Element {
     : cover;
   const displayArtwork =
     currentSource?.type === 'podcast' || currentSource?.type === 'episode'
-      ? (currentSource.artwork || cover)
+      ? (currentSource.artwork || '')
       : radioArtwork;
 
   // Define live radio stream using platform-optimal URL
@@ -98,22 +105,20 @@ export default function App(): React.JSX.Element {
     : null;
   const announcementActionable = Boolean(announcementPostSlug || announcementUrl);
 
-  // We don't auto-play.
-
   const styles = useMemo(() => StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: theme.colors.background,
-    },
+    container: { flex: 1, backgroundColor: theme.colors.background },
+    content: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingBottom: 8 },
+    header: { flexDirection: 'row', alignItems: 'center', paddingLeft: 21, paddingRight: 9, minHeight: 58 },
+    action: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+    track: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 22, marginBottom: 7 },
     announcementCard: {
-      marginHorizontal: 20,
-      marginTop: 10,
-      paddingVertical: 8,
+      marginHorizontal: 16,
+      marginTop: 4,
+      paddingVertical: 13,
       paddingHorizontal: 12,
       borderRadius: 14,
-      backgroundColor: theme.colors.secondaryContainer,
-      borderWidth: 1,
-      borderColor: theme.colors.outlineVariant,
+      backgroundColor: theme.dark ? '#32293f' : '#eee7fa',
+      gap: 12,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
@@ -123,32 +128,22 @@ export default function App(): React.JSX.Element {
       paddingRight: 8,
     },
     announcementEyebrow: {
-      fontSize: 10,
+      fontSize: 13,
       fontWeight: '700',
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
       color: theme.colors.primary,
     },
     announcementTitle: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: theme.colors.onSecondaryContainer,
+      fontSize: 14,
+      color: theme.colors.onSurface,
       marginTop: 1,
     },
-    announcementArrow: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: theme.colors.primary,
-    },
     networkTeaser: {
-      marginHorizontal: 20,
-      marginTop: 10,
+      marginHorizontal: 16,
+      marginTop: 4,
       marginBottom: 16,
       padding: 12,
       borderRadius: 14,
-      backgroundColor: theme.colors.surfaceVariant,
-      borderWidth: 1,
-      borderColor: theme.colors.outlineVariant,
+      gap: 12,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
@@ -158,12 +153,12 @@ export default function App(): React.JSX.Element {
       paddingRight: 10,
     },
     teaserTitle: {
-      fontSize: 13,
+      fontSize: 14,
       fontWeight: '700',
-      color: theme.colors.onSurfaceVariant,
+      color: theme.colors.onSurface,
     },
     teaserSubtitle: {
-      fontSize: 12,
+      fontSize: 13,
       color: theme.colors.primary,
       marginTop: 2,
     },
@@ -200,131 +195,127 @@ export default function App(): React.JSX.Element {
     : (songMetadata.year || '');
 
   return (
-    <ScrollView style={styles.container}>
-      <Header
-        color={theme.colors.primary}
-        titleSize={20}
-      />
-      <Controls
-        isPlaying={isPlaying}
-        isBuffering={isBuffering}
-        onPressPlay={() => {
-          if (!currentSource) {
-            playRadio(webeRadioStream);
-          } else {
-            togglePlay();
-          }
-        }}
-        onPressPause={togglePlay}
-        theme={theme}
-      />
-      <AlbumArt url={displayArtwork} />
-      <TrackDetails
-        title={trackTitle}
-        artist={trackArtist}
-        album={trackAlbum}
-        year={trackYear}
-        theme={theme}
-      />
-      {isPodcastOrEpisode ? (
-        <SeekBar
-          trackLength={duration}
-          currentPosition={currentTime}
-          onSeek={(time) => {
-            void seekTo(time);
-          }}
-          onSlidingStart={() => {}}
-          theme={theme}
-          showTotalDuration
-        />
-      ) : (
-        <LiveProgressBar
-          startedAt={songMetadata.startedAt}
-          durationSec={songMetadata.durationSec}
-          isPlaying={isPlaying}
-          theme={theme}
-        />
-      )}
-      <VolumeControl
-        volume={volume}
-        setVolume={setVolume}
-        toggleMute={() => setVolume(volume > 0 ? 0 : 0.5)}
-        volumeDown={() => setVolume(Math.max(0, volume - 0.1))}
-        volumeUp={() => setVolume(Math.min(1, volume + 0.1))}
-        theme={theme}
-      />
-
-      {currentSource && currentSource.type !== 'radio' && (
-        <Button
-          mode="contained"
-          onPress={() => playRadio(webeRadioStream)}
-          style={{ margin: 20, backgroundColor: theme.colors.primary }}
-          accessibilityLabel="Torna alla diretta radio"
-        >
-          Torna alla diretta
-        </Button>
-      )}
-
-      {announcement?.active && announcement.title ? (
-        <TouchableOpacity
-          style={styles.announcementCard}
-          activeOpacity={announcementActionable ? 0.75 : 1}
-          disabled={!announcementActionable}
-          onPress={() => {
-            if (announcementPostSlug) {
-              router.push({
-                pathname: '/article',
-                params: { slug: announcementPostSlug },
-              });
-              return;
-            }
-            if (announcementUrl) {
-              Linking.openURL(announcementUrl);
-            }
-          }}
-          accessibilityRole={announcementPostSlug ? 'button' : announcementUrl ? 'link' : 'text'}
-          accessibilityLabel={`${announcement.eyebrow ?? ''} ${announcement.title}`}
-        >
-          <View style={styles.announcementContent}>
-            {announcement.eyebrow ? (
-              <Text style={styles.announcementEyebrow} numberOfLines={1}>
-                {announcement.eyebrow}
-              </Text>
-            ) : null}
-            <Text style={styles.announcementTitle} numberOfLines={2}>
-              {announcement.title}
-            </Text>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.container}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <View style={styles.header}>
+          <View style={{ flex: 1 }}>
+            <Header animate={focused && isPlaying && !isBuffering && !reduceMotion} />
           </View>
-          {announcementActionable ? (
-            <Text style={styles.announcementArrow}>→</Text>
+          <TouchableOpacity style={styles.action} onPress={() => router.push('/notifications')}
+            accessibilityRole="button" accessibilityLabel="Impostazioni notifiche">
+            <Feather name="bell" size={22} color={preferences.enabled ? theme.colors.primary : theme.colors.onSurfaceVariant} />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.action} onPress={() => router.push('/about')}
+            accessibilityRole="button" accessibilityLabel="Informazioni sull'app">
+            <Feather name="info" size={22} color={theme.colors.onSurfaceVariant} />
+          </TouchableOpacity>
+        </View>
+        <AlbumArt url={displayArtwork} reduceMotion={reduceMotion} />
+        <View style={styles.track}>
+          <TrackDetails title={trackTitle} artist={trackArtist} album={trackAlbum} year={trackYear} live={!isPodcastOrEpisode} />
+          <Controls
+            isPlaying={isPlaying}
+            isBuffering={isPlaying && isBuffering}
+            reduceMotion={reduceMotion}
+            onPress={() => currentSource ? togglePlay() : playRadio(webeRadioStream)}
+          />
+        </View>
+        {isPodcastOrEpisode ? (
+          <SeekBar
+            trackLength={duration}
+            currentPosition={currentTime}
+            onSeek={(time) => {
+              void seekTo(time);
+            }}
+            onSlidingStart={() => {}}
+            theme={theme}
+            showTotalDuration
+          />
+        ) : (
+          <LiveProgressBar
+            startedAt={songMetadata.startedAt}
+            durationSec={songMetadata.durationSec}
+            isPlaying={isPlaying}
+            isBuffering={isPlaying && isBuffering}
+            theme={theme}
+          />
+        )}
+        <VolumeControl volume={volume} setVolume={setVolume} />
+
+        {currentSource && currentSource.type !== 'radio' && (
+          <Button
+            mode="contained"
+            onPress={() => playRadio(webeRadioStream)}
+            style={{ margin: 20, backgroundColor: theme.colors.primary }}
+            accessibilityLabel="Torna alla diretta radio"
+          >
+            Torna alla diretta
+          </Button>
+        )}
+
+        {announcement?.active && announcement.title ? (
+          <TouchableOpacity
+            style={styles.announcementCard}
+            activeOpacity={announcementActionable ? 0.75 : 1}
+            disabled={!announcementActionable}
+            onPress={() => {
+              if (announcementPostSlug) {
+                router.push({
+                  pathname: '/article',
+                  params: { slug: announcementPostSlug },
+                });
+                return;
+              }
+              if (announcementUrl) {
+                Linking.openURL(announcementUrl);
+              }
+            }}
+            accessibilityRole={announcementPostSlug ? 'button' : announcementUrl ? 'link' : 'text'}
+            accessibilityLabel={`${announcement.eyebrow ?? ''} ${announcement.title}`}
+          >
+            <Feather name="radio" size={22} color={theme.colors.primary} />
+            <View style={styles.announcementContent}>
+              {announcement.eyebrow ? (
+                <Text style={styles.announcementEyebrow} numberOfLines={1}>
+                  {announcement.eyebrow}
+                </Text>
+              ) : null}
+              <Text style={styles.announcementTitle} numberOfLines={2}>
+                {announcement.title}
+              </Text>
+            </View>
+            {announcementActionable ? (
+              <Feather name="chevron-right" size={20} color={theme.colors.primary} />
+            ) : null}
+          </TouchableOpacity>
+        ) : null}
+
+        <TouchableOpacity
+          style={styles.networkTeaser}
+          onPress={() => router.push('/about')}
+          accessibilityRole="button"
+          accessibilityLabel="Scopri la rete delle scuole di WeBe Radio"
+        >
+          <Feather name="home" size={22} color={theme.colors.primary} />
+          <View style={styles.teaserTextWrap}>
+            <Text style={styles.teaserTitle}>
+              {schools.length > 0 ? `La rete WeBe · ${schools.length} scuole` : 'La rete WeBe Radio'}
+            </Text>
+            <Text style={styles.teaserSubtitle}>Scopri gli istituti e il progetto</Text>
+          </View>
+          {teaserSchools.length > 0 ? (
+            <View style={styles.teaserAvatars}>
+              {teaserSchools.map((school, idx) => (
+                <Image
+                  key={school.slug}
+                  source={{ uri: `https://webe.radio/images/${school.slug}-Quadrato.jpg` }}
+                  style={[styles.teaserAvatar, idx > 0 ? styles.teaserAvatarOverlap : undefined]}
+                />
+              ))}
+            </View>
           ) : null}
         </TouchableOpacity>
-      ) : null}
-
-      <TouchableOpacity
-        style={styles.networkTeaser}
-        onPress={() => router.push('/about')}
-        accessibilityRole="button"
-        accessibilityLabel="Scopri la rete delle scuole di WeBe Radio"
-      >
-        <View style={styles.teaserTextWrap}>
-          <Text style={styles.teaserTitle}>
-            {schools.length > 0 ? `La rete WeBe · ${schools.length} scuole` : 'La rete WeBe Radio'}
-          </Text>
-          <Text style={styles.teaserSubtitle}>Scopri gli istituti e il progetto →</Text>
-        </View>
-        {teaserSchools.length > 0 ? (
-          <View style={styles.teaserAvatars}>
-            {teaserSchools.map((school, idx) => (
-              <Image
-                key={school.slug}
-                source={{ uri: `https://webe.radio/images/${school.slug}-Quadrato.jpg` }}
-                style={[styles.teaserAvatar, idx > 0 ? styles.teaserAvatarOverlap : undefined]}
-              />
-            ))}
-          </View>
-        ) : null}
-      </TouchableOpacity>
-    </ScrollView>
+      </ScrollView>
+    </SafeAreaView>
   );
 }

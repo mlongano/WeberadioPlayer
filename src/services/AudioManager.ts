@@ -116,7 +116,7 @@ export class AudioManager {
   private state: AudioState = {
     isPlaying: false,
     currentSource: null,
-    volume: 0.5,
+    volume: 1,
     isBuffering: false,
     currentTime: 0,
     duration: 0,

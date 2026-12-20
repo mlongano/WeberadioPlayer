@@ -7,6 +7,7 @@ interface LiveProgressBarProps {
   startedAt?: number;
   durationSec?: number;
   isPlaying: boolean;
+  isBuffering: boolean;
   theme: MD3Theme;
 }
 
@@ -14,6 +15,7 @@ const LiveProgressBar: React.FC<LiveProgressBarProps> = ({
   startedAt,
   durationSec,
   isPlaying,
+  isBuffering,
   theme,
 }) => {
   const [now, setNow] = useState<number>(() => Date.now());
@@ -33,7 +35,7 @@ const LiveProgressBar: React.FC<LiveProgressBarProps> = ({
     () =>
       StyleSheet.create({
         container: {
-          paddingHorizontal: 16,
+          paddingHorizontal: 22,
           paddingTop: 10,
           paddingBottom: 2,
         },
@@ -41,7 +43,7 @@ const LiveProgressBar: React.FC<LiveProgressBarProps> = ({
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          marginBottom: 6,
+          marginTop: 6,
         },
         timeText: {
           fontSize: 12,
@@ -51,11 +53,12 @@ const LiveProgressBar: React.FC<LiveProgressBarProps> = ({
         liveLabel: {
           fontSize: 11,
           fontWeight: '700',
-          letterSpacing: 0.6,
+          flexShrink: 1,
+          textAlign: 'center',
           color: isPlaying ? theme.colors.primary : theme.colors.onSurfaceVariant,
         },
         track: {
-          height: 4,
+          height: 3,
           borderRadius: 2,
           backgroundColor: theme.colors.surfaceVariant,
           overflow: 'hidden',
@@ -69,8 +72,18 @@ const LiveProgressBar: React.FC<LiveProgressBarProps> = ({
     [theme, isPlaying],
   );
 
+  const status = isBuffering ? 'Connessione…' : isPlaying ? 'In ascolto' : 'Ascolta la diretta';
   if (!startedAt || !durationSec || durationSec <= 0) {
-    return null;
+    return (
+      <View style={styles.container} accessible accessibilityLabel={status + ', tempi del brano non disponibili'}>
+        <View style={styles.track} />
+        <View style={styles.labelsRow}>
+          <Text style={styles.timeText}>--:--</Text>
+          <Text style={styles.liveLabel}>{status}</Text>
+          <Text style={styles.timeText}>--:--</Text>
+        </View>
+      </View>
+    );
   }
 
   const elapsed = Math.max(
@@ -87,13 +100,13 @@ const LiveProgressBar: React.FC<LiveProgressBarProps> = ({
       accessibilityLabel={`Avanzamento brano in diretta: ${formatDuration(elapsed)} su ${formatDuration(durationSec)}`}
       accessibilityValue={{ min: 0, max: durationSec, now: elapsed }}
     >
-      <View style={styles.labelsRow}>
-        <Text style={styles.timeText}>{formatDuration(elapsed)}</Text>
-        <Text style={styles.liveLabel}>{isPlaying ? '● LIVE' : 'LIVE'}</Text>
-        <Text style={styles.timeText}>{formatDuration(durationSec)}</Text>
-      </View>
       <View style={styles.track}>
         <View style={[styles.fill, { width: `${progressPct}%` }]} />
+      </View>
+      <View style={styles.labelsRow}>
+        <Text style={styles.timeText}>{formatDuration(elapsed)}</Text>
+        <Text style={styles.liveLabel}>{status}</Text>
+        <Text style={styles.timeText}>{formatDuration(durationSec)}</Text>
       </View>
     </View>
   );

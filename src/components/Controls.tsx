@@ -1,107 +1,43 @@
-import React from 'react';
+import React, { useRef } from 'react';
+import { ActivityIndicator, Animated, Pressable, StyleSheet } from 'react-native';
 import Icon from '@expo/vector-icons/MaterialIcons';
-
-import {
-  ActivityIndicator,
-  View,
-  StyleSheet,
-  TouchableOpacity,
-} from 'react-native';
-import { MD3Theme } from 'react-native-paper';
+import { useTheme } from 'react-native-paper';
 
 interface Props {
   isPlaying: boolean;
-  isBuffering?: boolean;
-  onPressPlay: () => void;
-  onPressPause: () => void;
-  theme?: MD3Theme;
+  isBuffering: boolean;
+  reduceMotion: boolean;
+  onPress: () => void;
+  accessibilityLabel?: string;
 }
 
-const baseStyles = StyleSheet.create({
-  container: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingTop: 4,
-    marginBottom: 10,
-  },
-  playButton: {
-    height: 64,
-    width: 64,
-    borderWidth: 1,
-    borderRadius: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  secondaryControl: {
-    height: 18,
-    width: 18,
-  },
-  off: {
-    opacity: 0.30,
-  },
-});
-
-const Controls: React.FC<Props> = ({
-  isPlaying,
-  isBuffering = false,
-  onPressPlay,
-  onPressPause,
-  theme,
-}) => {
-  const accentColor = theme ? theme.colors.primary : 'rgb(253 224 71)';
-  const styles = {
-    ...baseStyles,
-    playButton: {
-      ...baseStyles.playButton,
-      borderColor: accentColor,
-    },
+export default function Controls({ isPlaying, isBuffering, reduceMotion, onPress, accessibilityLabel }: Props) {
+  const { colors } = useTheme();
+  const scale = useRef(new Animated.Value(1)).current;
+  const resize = (toValue: number) => {
+    if (reduceMotion) return;
+    Animated.spring(scale, { toValue, useNativeDriver: true, speed: 35, bounciness: 4 }).start();
   };
-
-  if (isPlaying && isBuffering) {
-    return (
-      <View style={styles.container}>
-        <TouchableOpacity
-          onPress={onPressPause}
-          accessibilityRole="button"
-          accessibilityLabel="Connessione in corso, tocca per fermare"
-          accessibilityState={{ selected: true, busy: true }}
-        >
-          <View style={styles.playButton}>
-            <ActivityIndicator size="small" color={accentColor} />
-          </View>
-        </TouchableOpacity>
-      </View>
-    );
-  }
-
   return (
-    <View style={styles.container}>
-      {!isPlaying ? (
-        <TouchableOpacity
-          onPress={onPressPlay}
-          accessibilityRole="button"
-          accessibilityLabel="Riproduci"
-          accessibilityState={{ selected: false }}
-        >
-          <View style={styles.playButton}>
-            <Icon name={'play-arrow'} size={44} color={accentColor} />
-          </View>
-        </TouchableOpacity>
-      ) : (
-        <TouchableOpacity
-          onPress={onPressPause}
-          accessibilityRole="button"
-          accessibilityLabel="Pausa"
-          accessibilityState={{ selected: true }}
-        >
-          <View style={styles.playButton}>
-            <Icon name={'pause'} size={44} color={accentColor} />
-          </View>
-        </TouchableOpacity>
-      )}
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? (isBuffering ? 'Connessione in corso, tocca per fermare' : isPlaying ? 'Pausa' : 'Riproduci')}
+      accessibilityState={{ busy: isBuffering }}
+      onPress={onPress}
+      onPressIn={() => resize(0.92)}
+      onPressOut={() => resize(1)}
+    >
+      <Animated.View style={[styles.button, {
+        backgroundColor: colors.primary, transform: [{ scale: reduceMotion ? 1 : scale }],
+      }]}>
+        {isBuffering
+          ? <ActivityIndicator color={colors.onPrimary} />
+          : <Icon name={isPlaying ? 'pause' : 'play-arrow'} size={40} color={colors.onPrimary} />}
+      </Animated.View>
+    </Pressable>
   );
-};
+}
 
-export default Controls;
+const styles = StyleSheet.create({
+  button: { height: 68, width: 68, borderRadius: 34, alignItems: 'center', justifyContent: 'center' },
+});
