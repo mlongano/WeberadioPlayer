@@ -35,7 +35,9 @@ function toExpoMetadata(metadata: AudioLockScreenMetadata): AudioMetadata {
  */
 export class ExpoAudioEngine implements AudioEngine {
   private player: AudioPlayer | null = null;
-  private statusSubscription: { remove: () => void } | null = null;
+  private standbyPlayer: AudioPlayer | null = null;
+  private standbyUrl: string | null = null;
+  private statusSubscriptions: { remove: () => void }[] = [];
   private statusListeners = new Set<(status: AudioEngineStatus) => void>();
   private timedMetadataListeners = new Set<(rawTitle: string) => void>();
   private externalPlaybackListeners = new Set<() => void>();
@@ -82,58 +84,99 @@ export class ExpoAudioEngine implements AudioEngine {
     return this.initPromise;
   }
 
+  private createPlayer(): AudioPlayer {
+    const player = createAudioPlayer(null, {
+      updateInterval: 500,
+      // On iOS expo-audio otherwise deactivates the session 100 ms after an episode ends,
+      // which can silence the live stream while it is still buffering.
+      keepAudioSessionActive: Platform.OS === 'ios',
+    });
+    const subscription = player.addListener(
+      'playbackStatusUpdate',
+      (status: AudioStatus) => {
+        if (player !== this.player) return;
+        const currentTime =
+          typeof status.currentTime === 'number' && Number.isFinite(status.currentTime)
+            ? Math.max(0, status.currentTime)
+            : 0;
+        const duration =
+          typeof status.duration === 'number' && Number.isFinite(status.duration)
+            ? Math.max(0, status.duration)
+            : 0;
+
+        const mapped: AudioEngineStatus = {
+          isPlaying: Boolean(status.playing),
+          isBuffering: Boolean(status.isBuffering),
+          isLoaded: Boolean(status.isLoaded),
+          currentTime,
+          duration,
+          didJustFinish: Boolean(status.didJustFinish),
+        };
+        if (
+          Platform.OS === 'android' &&
+          this.isLockScreenActive &&
+          !this.lockScreenSyncedForPlaying &&
+          mapped.isPlaying &&
+          !mapped.isBuffering &&
+          this.lastMetadata
+        ) {
+          // Re-sync lock-screen session once ExoPlayer reaches PLAYING so Android's
+          // media notification switches from the buffering "Connecting" state to Pause.
+          this.lockScreenSyncedForPlaying = true;
+          player.setActiveForLockScreen(
+            true,
+            toExpoMetadata(this.lastMetadata),
+            this.lastControls
+          );
+        }
+        this.statusListeners.forEach((listener) => listener(mapped));
+      }
+    );
+    this.statusSubscriptions.push(subscription);
+    return player;
+  }
+
   private ensurePlayer(): AudioPlayer {
     if (!this.player) {
-      const player = createAudioPlayer(null, {
-        updateInterval: 500,
-        // On iOS expo-audio otherwise deactivates the session 100 ms after an episode ends,
-        // which can silence the live stream while it is still buffering.
-        keepAudioSessionActive: Platform.OS === 'ios',
-      });
-      this.statusSubscription = player.addListener(
-        'playbackStatusUpdate',
-        (status: AudioStatus) => {
-          const currentTime =
-            typeof status.currentTime === 'number' && Number.isFinite(status.currentTime)
-              ? Math.max(0, status.currentTime)
-              : 0;
-          const duration =
-            typeof status.duration === 'number' && Number.isFinite(status.duration)
-              ? Math.max(0, status.duration)
-              : 0;
-
-          const mapped: AudioEngineStatus = {
-            isPlaying: Boolean(status.playing),
-            isBuffering: Boolean(status.isBuffering),
-            isLoaded: Boolean(status.isLoaded),
-            currentTime,
-            duration,
-            didJustFinish: Boolean(status.didJustFinish),
-          };
-          if (
-            Platform.OS === 'android' &&
-            this.isLockScreenActive &&
-            !this.lockScreenSyncedForPlaying &&
-            mapped.isPlaying &&
-            !mapped.isBuffering &&
-            this.lastMetadata
-          ) {
-            // Re-sync lock-screen session once ExoPlayer reaches PLAYING so Android's
-            // media notification switches from the buffering "Connecting" state to Pause.
-            this.lockScreenSyncedForPlaying = true;
-            player.setActiveForLockScreen(
-              true,
-              toExpoMetadata(this.lastMetadata),
-              this.lastControls
-            );
-          }
-          this.statusListeners.forEach((listener) => listener(mapped));
-        }
-      );
-      this.player = player;
-      WeBeAudioBridge.registerAppPlayer(player);
+      this.player = this.createPlayer();
+      WeBeAudioBridge.registerAppPlayer(this.player);
     }
     return this.player;
+  }
+
+  setStandby(source: AudioSource | null): void {
+    // Only iOS suspends a locked app during the silence between two sources.
+    if (Platform.OS !== 'ios' || (source?.url ?? null) === this.standbyUrl) return;
+
+    this.standbyUrl = source?.url ?? null;
+    if (!source) {
+      this.standbyPlayer?.pause();
+      this.standbyPlayer?.replace(null);
+      return;
+    }
+    this.standbyPlayer ??= this.createPlayer();
+    this.standbyPlayer.volume = 0;
+    this.standbyPlayer.replace(this.toExpoSource(source));
+    this.standbyPlayer.play();
+  }
+
+  /** Swap the silent standby in as the main player; the old one becomes the next standby. */
+  private promoteStandby(): AudioPlayer {
+    const finished = this.player;
+    this.player = this.standbyPlayer!;
+    this.standbyPlayer = finished;
+    this.standbyUrl = null;
+    return this.player;
+  }
+
+  private toExpoSource(source: AudioSource) {
+    const headers: Record<string, string> = {
+      'User-Agent': 'WeBeRadioApp/1.0',
+    };
+    if (Platform.OS === 'android' && source.isLiveStream) {
+      headers['Icy-MetaData'] = '1';
+    }
+    return { uri: source.url, headers, name: source.title };
   }
 
   async loadAndPlay(
@@ -150,24 +193,21 @@ export class ExpoAudioEngine implements AudioEngine {
       this.currentVolume = clampVolume(initialVolume);
     }
 
-    const player = this.ensurePlayer();
+    // A standby that failed or was paused by a call is reloaded the normal way.
+    const hasStandby =
+      this.standbyUrl === source.url &&
+      Boolean(this.standbyPlayer?.playing || this.standbyPlayer?.isBuffering);
+    const finished = this.player;
+    if (!hasStandby) this.setStandby(null);
+    const player = hasStandby ? this.promoteStandby() : this.ensurePlayer();
     WeBeAudioBridge.registerAppPlayer(player);
     this.lastMetadata = metadata;
     this.lastControls = controls;
     this.isCurrentSourceLive = Boolean(source.isLiveStream);
 
-    const headers: Record<string, string> = {
-      'User-Agent': 'WeBeRadioApp/1.0',
-    };
-    if (Platform.OS === 'android' && this.isCurrentSourceLive) {
-      headers['Icy-MetaData'] = '1';
+    if (!hasStandby) {
+      player.replace(this.toExpoSource(source));
     }
-
-    player.replace({
-      uri: source.url,
-      headers,
-      name: source.title,
-    });
     if (this.isCurrentSourceLive) {
       WeBeAudioBridge.attachLiveMetadata(player);
     } else {
@@ -178,6 +218,10 @@ export class ExpoAudioEngine implements AudioEngine {
     player.setActiveForLockScreen(true, toExpoMetadata(metadata), controls);
     this.isLockScreenActive = true;
     player.play();
+    if (hasStandby) {
+      finished?.pause();
+      finished?.replace(null);
+    }
   }
 
   async resume(
@@ -211,10 +255,12 @@ export class ExpoAudioEngine implements AudioEngine {
   }
 
   async pause(): Promise<void> {
+    this.setStandby(null);
     this.player?.pause();
   }
 
   async stop(clearLockScreen = true): Promise<void> {
+    this.setStandby(null);
     if (!this.player) return;
     this.player.pause();
     if (Platform.OS === 'android' && this.isCurrentSourceLive) {
@@ -299,8 +345,11 @@ export class ExpoAudioEngine implements AudioEngine {
     this.bridgeTimedSub = null;
     this.bridgeCarPlaySub?.remove();
     this.bridgeCarPlaySub = null;
-    this.statusSubscription?.remove();
-    this.statusSubscription = null;
+    this.statusSubscriptions.forEach((subscription) => subscription.remove());
+    this.statusSubscriptions = [];
+    this.standbyPlayer?.remove();
+    this.standbyPlayer = null;
+    this.standbyUrl = null;
     if (this.player) {
       if (this.isLockScreenActive) {
         this.player.setActiveForLockScreen(false);

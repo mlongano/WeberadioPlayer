@@ -72,6 +72,7 @@ const DEFAULT_RECONNECT_BASE_DELAY_MS = 2000;
 const DEFAULT_MAX_RECONNECT_ATTEMPTS = 3;
 const DEFAULT_STALL_TIMEOUT_MS = 12000;
 const DEFAULT_PROGRESS_SAVE_INTERVAL_SECONDS = 5;
+const LIVE_STANDBY_SECONDS = 20;
 
 function isRadioSource(source: AudioSource | null): boolean {
   return Boolean(source && (source.type === 'radio' || source.isLiveStream));
@@ -811,6 +812,16 @@ export class AudioManager {
       this.emitChange();
       void this.getEngine().stop(true);
       return;
+    }
+
+    if (!isRadio && this.liveSource) {
+      const nearEnd =
+        status.duration > 0 && status.duration - status.currentTime <= LIVE_STANDBY_SECONDS;
+      if (!nearEnd || (!status.isPlaying && !status.isBuffering)) {
+        this.getEngine().setStandby?.(null);
+      } else if (status.isPlaying) {
+        this.getEngine().setStandby?.(this.liveSource);
+      }
     }
 
     const radioTimeFrozen =

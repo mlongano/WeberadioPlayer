@@ -45,6 +45,11 @@ export interface AudioEngine {
   resume(metadata?: AudioLockScreenMetadata, controls?: AudioLockScreenControls): Promise<void>;
   pause(): Promise<void>;
   stop(clearLockScreen?: boolean): Promise<void>;
+  /**
+   * Keep `source` playing silently so a following `loadAndPlay` of the same URL starts with no
+   * gap. Pass null to drop it. Called repeatedly, so it must be cheap when nothing changes.
+   */
+  setStandby?(source: AudioSource | null): void;
   seekTo(seconds: number): Promise<void>;
   setVolume(volume: number): Promise<void>;
   updateNowPlaying(metadata: AudioLockScreenMetadata): void;

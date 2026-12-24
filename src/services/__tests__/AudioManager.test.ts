@@ -344,6 +344,26 @@ describe('AudioManager', () => {
     expect(engine.stop).toHaveBeenCalledWith(true);
   });
 
+  it('keeps the live stream on standby only while an episode is about to end', async () => {
+    const { engine, emitStatus } = createMockEngine();
+    const { service } = createMockMetadataService();
+    engine.setStandby = jest.fn();
+    const manager = new AudioManager(engine, service, { debounceMs: 0, liveSource: radioSource });
+    const status = { isPlaying: true, isBuffering: false, isLoaded: true, duration: 100, didJustFinish: false };
+
+    await manager.playPodcast(podcastSource);
+    emitStatus({ ...status, currentTime: 50 });
+    expect(engine.setStandby).toHaveBeenLastCalledWith(null);
+    emitStatus({ ...status, currentTime: 81 });
+    expect(engine.setStandby).toHaveBeenLastCalledWith(radioSource);
+    emitStatus({ ...status, currentTime: 82, isPlaying: false });
+    expect(engine.setStandby).toHaveBeenLastCalledWith(null);
+    emitStatus({ ...status, currentTime: 83 });
+    expect(engine.setStandby).toHaveBeenLastCalledWith(radioSource);
+    emitStatus({ ...status, currentTime: 20 });
+    expect(engine.setStandby).toHaveBeenLastCalledWith(null);
+  });
+
   it('returns to the live stream when an episode ends', async () => {
     const { engine, emitStatus } = createMockEngine();
     const { service } = createMockMetadataService();
