@@ -344,6 +344,42 @@ describe('AudioManager', () => {
     expect(engine.stop).toHaveBeenCalledWith(true);
   });
 
+  it('returns to the live stream when an episode ends', async () => {
+    const { engine, emitStatus } = createMockEngine();
+    const { service } = createMockMetadataService();
+    const progressStore = createMockProgressStore();
+    // Default debounce: the automatic switch must not be swallowed by a recent tap.
+    const manager = new AudioManager(engine, service, { progressStore, liveSource: radioSource });
+
+    await manager.playPodcast(podcastSource);
+    emitStatus({
+      isPlaying: false,
+      isBuffering: false,
+      isLoaded: true,
+      currentTime: 100,
+      duration: 100,
+      didJustFinish: true,
+    });
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(progressStore.clearProgress).toHaveBeenCalledWith(podcastSource.url);
+    expect(progressStore.saveProgress).not.toHaveBeenCalled();
+    expect(engine.stop).not.toHaveBeenCalled();
+    expect(engine.loadAndPlay).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: radioSource.id, isLiveStream: true }),
+      expect.anything(),
+      { showSeekForward: false, showSeekBackward: false },
+      1
+    );
+    expect(manager.getSnapshot()).toMatchObject({
+      isPlaying: true,
+      currentTime: 0,
+      duration: 0,
+      currentSource: { id: radioSource.id },
+    });
+    expect(service.startPolling).toHaveBeenCalled();
+  });
+
   it('recovers cleanly if loadAndPlay rejects', async () => {
     const { engine } = createMockEngine();
     const { service } = createMockMetadataService();

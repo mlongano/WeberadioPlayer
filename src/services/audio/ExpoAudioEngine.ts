@@ -86,7 +86,9 @@ export class ExpoAudioEngine implements AudioEngine {
     if (!this.player) {
       const player = createAudioPlayer(null, {
         updateInterval: 500,
-        keepAudioSessionActive: false,
+        // On iOS expo-audio otherwise deactivates the session 100 ms after an episode ends,
+        // which can silence the live stream while it is still buffering.
+        keepAudioSessionActive: Platform.OS === 'ios',
       });
       this.statusSubscription = player.addListener(
         'playbackStatusUpdate',

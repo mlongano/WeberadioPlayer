@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+import { getRadioStreamUrl } from '../utils/config';
 import {
   AudioEngine,
   AudioEngineStatus,
@@ -60,6 +62,8 @@ export interface AudioManagerOptions {
   stallTimeoutMs?: number;
   progressStore?: ProgressStoreAdapter;
   progressSaveIntervalSeconds?: number;
+  /** Live stream to switch to when an episode reaches its end. */
+  liveSource?: AudioSource;
 }
 
 const DEFAULT_DEBOUNCE_MS = 300;
@@ -130,6 +134,7 @@ export class AudioManager {
   private metadataService: MetadataServiceAdapter;
   private progressStore?: ProgressStoreAdapter;
   private progressSaveIntervalSeconds: number;
+  private liveSource?: AudioSource;
   private debounceMs: number;
   private reconnectBaseDelayMs: number;
   private maxReconnectAttempts: number;
@@ -154,6 +159,7 @@ export class AudioManager {
   ) {
     this.metadataService = metadataService;
     this.progressStore = options?.progressStore;
+    this.liveSource = options?.liveSource;
     this.progressSaveIntervalSeconds =
       options?.progressSaveIntervalSeconds ?? DEFAULT_PROGRESS_SAVE_INTERVAL_SECONDS;
     this.debounceMs = options?.debounceMs ?? DEFAULT_DEBOUNCE_MS;
@@ -491,6 +497,10 @@ export class AudioManager {
     if (this.state.currentSource?.id === source.id && this.state.isPlaying) return;
 
     this.persistCurrentPodcastProgress(true);
+    await this.startRadio(source);
+  }
+
+  private async startRadio(source: AudioSource): Promise<void> {
     this.pendingInitialSeek = null;
     this.lastPersistedUrl = null;
     this.lastPersistedTime = 0;
@@ -786,6 +796,12 @@ export class AudioManager {
       this.lastPersistedTime = 0;
       this.metadataService.stopPolling();
       this.progressStore?.clearProgress(finishedSource.url);
+      if (!isRadio && this.liveSource) {
+        // Start in the same tick: with the screen locked, the OS may suspend the app
+        // as soon as nothing is playing.
+        void this.startRadio(this.liveSource);
+        return;
+      }
       this.state = {
         ...this.state,
         isPlaying: false,
@@ -960,4 +976,12 @@ export class AudioManager {
 
 export const audioManager = new AudioManager(undefined, icecastMetadataService, {
   progressStore: episodeStorageService,
+  liveSource: {
+    id: 'webe-radio-stream',
+    url: getRadioStreamUrl(Platform.OS),
+    title: 'WeBe Radio',
+    artist: 'WeBe Radio',
+    type: 'radio',
+    isLiveStream: true,
+  },
 });
