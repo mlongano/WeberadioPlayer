@@ -15,6 +15,12 @@ import {
 } from './AudioEngine';
 import { WeBeAudioBridge } from '../../../modules/webe-audio-bridge';
 
+/**
+ * The live stream is mastered at about -8 LUFS and episodes at -18 LUFS. Players can only
+ * attenuate, so the stream is lowered by 10 dB to match the episodes.
+ */
+const LIVE_GAIN = Math.pow(10, -10 / 20);
+
 function clampVolume(volume: number): number {
   if (!Number.isFinite(volume)) return 0.5;
   return Math.max(0, Math.min(1, volume));
@@ -213,7 +219,7 @@ export class ExpoAudioEngine implements AudioEngine {
     } else {
       WeBeAudioBridge.detachLiveMetadata();
     }
-    player.volume = this.currentVolume;
+    player.volume = this.getOutputVolume();
     this.lockScreenSyncedForPlaying = false;
     player.setActiveForLockScreen(true, toExpoMetadata(metadata), controls);
     this.isLockScreenActive = true;
@@ -250,7 +256,7 @@ export class ExpoAudioEngine implements AudioEngine {
       player.updateLockScreenMetadata(toExpoMetadata(nextMetadata));
     }
 
-    player.volume = this.currentVolume;
+    player.volume = this.getOutputVolume();
     player.play();
   }
 
@@ -287,10 +293,14 @@ export class ExpoAudioEngine implements AudioEngine {
     await this.player.seekTo(seconds);
   }
 
+  private getOutputVolume(): number {
+    return this.isCurrentSourceLive ? this.currentVolume * LIVE_GAIN : this.currentVolume;
+  }
+
   async setVolume(volume: number): Promise<void> {
     this.currentVolume = clampVolume(volume);
     if (this.player) {
-      this.player.volume = this.currentVolume;
+      this.player.volume = this.getOutputVolume();
     }
   }
 

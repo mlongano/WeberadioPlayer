@@ -36,6 +36,7 @@ function createMockPlayer() {
     }),
     replace: jest.fn(),
     setActiveForLockScreen: jest.fn(),
+    updateLockScreenMetadata: jest.fn(),
   };
   return player;
 }
@@ -106,7 +107,7 @@ describe('ExpoAudioEngine', () => {
     await engine.loadAndPlay(live, { title: 'Live' }, undefined, 0.8);
     expect(standby.replace).toHaveBeenCalledTimes(1);
     expect(standby.pause).not.toHaveBeenCalled();
-    expect(standby.volume).toBe(0.8);
+    expect(standby.volume).toBeCloseTo(0.8 * 0.316, 3);
     expect(main.playing).toBe(false);
     expect(main.replace).toHaveBeenLastCalledWith(null);
 
@@ -131,6 +132,22 @@ describe('ExpoAudioEngine', () => {
     await engine.loadAndPlay(live, { title: 'Live' });
     expect(players[0].replace).toHaveBeenLastCalledWith(expect.objectContaining({ uri: live.url }));
     expect(players[0].playing).toBe(true);
+  });
+
+  it('lowers the live stream by 10 dB to match the episodes', async () => {
+    const engine = new ExpoAudioEngine();
+    await engine.loadAndPlay(episode, { title: 'Episode' }, undefined, 1);
+    expect(players[0].volume).toBe(1);
+
+    await engine.loadAndPlay(live, { title: 'Live' }, undefined, 1);
+    expect(players[0].volume).toBeCloseTo(0.316, 3);
+    await engine.setVolume(0.5);
+    expect(players[0].volume).toBeCloseTo(0.158, 3);
+    await engine.resume();
+    expect(players[0].volume).toBeCloseTo(0.158, 3);
+
+    await engine.loadAndPlay(episode, { title: 'Episode' });
+    expect(players[0].volume).toBe(0.5);
   });
 
   it('does not use a standby on Android', async () => {
