@@ -9,6 +9,9 @@ interface Props {
   setVolume: (volume: number) => void;
 }
 
+export const getVolumeIcon = (volume: number) =>
+  !volume ? 'volume-off' : volume < 0.5 ? 'volume-down' : 'volume-up';
+
 export default function VolumeControl({ volume, setVolume }: Props) {
   const { colors } = useTheme();
   const lastAudible = useRef(0.5);
@@ -24,7 +27,7 @@ export default function VolumeControl({ volume, setVolume }: Props) {
         onPress={() => setVolume(volume ? 0 : lastAudible.current)}
         style={styles.mute}
       >
-        <Icon name={!volume ? 'volume-off' : volume < 0.5 ? 'volume-down' : 'volume-up'}
+        <Icon name={getVolumeIcon(volume)}
           color={colors.onSurfaceVariant} size={24} />
       </Pressable>
       <Slider
@@ -43,7 +46,7 @@ export default function VolumeControl({ volume, setVolume }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+export const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', marginLeft: 10, marginRight: 22, marginVertical: 6 },
   mute: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   slider: { flex: 1, height: 48 },

@@ -47,6 +47,8 @@ data class LiveTrackInfo(
 object WeBeAutoParser {
     const val DEFAULT_STRAPI_BASE_URL = "https://api.webe.radio"
     const val LIVE_STREAM_URL = "https://stream.webe.radio/live"
+    /** -10 dB: the stream is mastered louder than the episodes. Same as LIVE_GAIN in ExpoAudioEngine.ts. */
+    const val LIVE_GAIN = 0.316f
     const val ICECAST_STATUS_URL = "https://stream.webe.radio/status-json.xsl"
     const val ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
 

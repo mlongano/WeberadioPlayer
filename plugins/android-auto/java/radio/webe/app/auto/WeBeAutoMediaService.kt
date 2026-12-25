@@ -102,6 +102,8 @@ class WeBeAutoMediaService : MediaLibraryService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             saveCurrentEpisodePositionOnMain()
+            exoPlayer.volume =
+                if (mediaItem?.mediaId == WeBeAutoCatalog.MEDIA_ID_LIVE_WEBE) WeBeAutoParser.LIVE_GAIN else 1f
             if (mediaItem != null) {
                 val remoteArtwork = catalog.getRemoteArtworkUrlForMediaId(mediaItem.mediaId)
                 val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)

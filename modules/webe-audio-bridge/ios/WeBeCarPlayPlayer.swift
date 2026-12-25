@@ -68,6 +68,7 @@ final class WeBeCarPlayPlayer: NSObject {
       let player = self.ensurePlayer()
       let item = AVPlayerItem(url: url)
       player.replaceCurrentItem(with: item)
+      player.volume = WeBeCarPlayParser.liveGain
       self.liveMetadataObserver.attach(to: player)
       self.stopEpisodeObservers()
       self.installRemoteCommands(isLive: true)
@@ -130,6 +131,7 @@ final class WeBeCarPlayPlayer: NSObject {
 
       let item = AVPlayerItem(url: url)
       player.replaceCurrentItem(with: item)
+      player.volume = 1
       self.installRemoteCommands(isLive: false)
 
       let resumeSeconds = WeBeCarPlayCatalog.shared.resumePositionSeconds(forSlug: episode.slug)

@@ -12,7 +12,7 @@ import { useAppTheme } from '@/src/theme/themes';
 import AlbumArt from '@/src/components/AlbumArt';
 import TrackDetails from '@/src/components/TrackDetails';
 import Controls from '@/src/components/Controls';
-import VolumeControl from '@/src/components/VolumeControl';
+import SystemVolumeControl from '@/src/components/SystemVolumeControl';
 import Header from '@/src/components/Header';
 import SeekBar from '@/src/components/SeekBar';
 import LiveProgressBar from '@/src/components/LiveProgressBar';
@@ -246,7 +246,7 @@ export default function App(): React.JSX.Element {
             theme={theme}
           />
         )}
-        <VolumeControl volume={volume} setVolume={setVolume} />
+        <SystemVolumeControl playerVolume={volume} setPlayerVolume={setVolume} />
 
         {currentSource && currentSource.type !== 'radio' && (
           <Button

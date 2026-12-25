@@ -5,6 +5,7 @@ import Foundation
 private enum WeBeBridgeEvents {
   static let timedMetadata = "onTimedMetadata"
   static let carPlayPlaybackStarted = "onCarPlayPlaybackStarted"
+  static let systemVolume = "onSystemVolumeChange"
 }
 
 public class WeBeAudioBridgeModule: Module {
@@ -19,10 +20,16 @@ public class WeBeAudioBridgeModule: Module {
     )
   }
 
+  private let systemVolume = WeBeSystemVolume()
+
   public func definition() -> ModuleDefinition {
     Name("WeBeAudioBridge")
 
-    Events(WeBeBridgeEvents.timedMetadata, WeBeBridgeEvents.carPlayPlaybackStarted)
+    Events(
+      WeBeBridgeEvents.timedMetadata,
+      WeBeBridgeEvents.carPlayPlaybackStarted,
+      WeBeBridgeEvents.systemVolume
+    )
 
     OnCreate {
       #if canImport(CarPlay) && !targetEnvironment(macCatalyst)
@@ -57,7 +64,32 @@ public class WeBeAudioBridgeModule: Module {
       )
     }
 
+    Function("getSystemVolume") { () -> Double? in
+      self.systemVolume.current
+    }
+
+    OnStartObserving(WeBeBridgeEvents.systemVolume) {
+      self.systemVolume.start { [weak self] volume in
+        self?.sendEvent(WeBeBridgeEvents.systemVolume, ["volume": volume])
+      }
+    }
+
+    OnStopObserving(WeBeBridgeEvents.systemVolume) {
+      self.systemVolume.stop()
+    }
+
+    View(WeBeVolumeView.self) {
+      Prop("trackColor") { (view: WeBeVolumeView, color: UIColor) in
+        view.setTrackColor(color)
+      }
+
+      Prop("remainingTrackColor") { (view: WeBeVolumeView, color: UIColor) in
+        view.setRemainingTrackColor(color)
+      }
+    }
+
     OnDestroy {
+      self.systemVolume.stop()
       self.metadataObserver.detach()
       WeBeCarPlayPlayer.shared.onPlaybackStarted = nil
     }

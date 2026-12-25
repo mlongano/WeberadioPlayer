@@ -14,6 +14,7 @@ import expo.modules.kotlin.sharedobjects.SharedRef
 
 private const val EVENT_TIMED_METADATA = "onTimedMetadata"
 private const val EVENT_CARPLAY_PLAYBACK_STARTED = "onCarPlayPlaybackStarted"
+private const val EVENT_SYSTEM_VOLUME = "onSystemVolumeChange"
 
 @OptIn(UnstableApi::class)
 class WeBeAudioBridgeModule : Module() {
@@ -21,11 +22,16 @@ class WeBeAudioBridgeModule : Module() {
   private var attachedPlayer: ExoPlayer? = null
   private var attachedListener: Player.Listener? = null
   private var lastEmittedTitle: String? = null
+  private val systemVolume by lazy {
+    appContext.reactContext?.applicationContext?.let { context ->
+      WeBeSystemVolume(context) { volume -> sendEvent(EVENT_SYSTEM_VOLUME, mapOf("volume" to volume)) }
+    }
+  }
 
   override fun definition() = ModuleDefinition {
     Name("WeBeAudioBridge")
 
-    Events(EVENT_TIMED_METADATA, EVENT_CARPLAY_PLAYBACK_STARTED)
+    Events(EVENT_TIMED_METADATA, EVENT_CARPLAY_PLAYBACK_STARTED, EVENT_SYSTEM_VOLUME)
 
     OnCreate {
       WeBeAutoPlaybackCoordinator.setAutoPlaybackListener { payload ->
@@ -83,7 +89,16 @@ class WeBeAudioBridgeModule : Module() {
       // No-op on Android; Android Auto maintains its own MediaLibraryService session.
     }
 
+    Function("getSystemVolume") { systemVolume?.get() }
+
+    Function("setSystemVolume") { volume: Double -> systemVolume?.set(volume) }
+
+    OnStartObserving(EVENT_SYSTEM_VOLUME) { systemVolume?.start() }
+
+    OnStopObserving(EVENT_SYSTEM_VOLUME) { systemVolume?.stop() }
+
     OnDestroy {
+      systemVolume?.stop()
       val prev = synchronized(this@WeBeAudioBridgeModule) { attachedPlayer }
       detachCurrentPlayer()
       WeBeAutoPlaybackCoordinator.clearAppPlayer(prev)

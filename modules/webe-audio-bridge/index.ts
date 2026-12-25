@@ -14,6 +14,7 @@ export interface CarPlayPlaybackEvent {
 }
 
 type BridgeEvents = {
+  onSystemVolumeChange: (event: { volume: number }) => void;
   onTimedMetadata: (event: TimedMetadataEvent) => void;
   onCarPlayPlaybackStarted: (event: CarPlayPlaybackEvent) => void;
 };
@@ -24,6 +25,9 @@ interface NativeWeBeAudioBridge {
   detachLiveMetadata(): void;
   notifyAppPlaybackStarted(): void;
   updateCarPlayLiveMetadata(title: string, artist: string, artworkUrl: string | null): void;
+  getSystemVolume?(): number | null;
+  /** Android only: Apple does not let apps set the volume. */
+  setSystemVolume?(volume: number): void;
   addListener<K extends keyof BridgeEvents>(
     eventName: K,
     listener: BridgeEvents[K]
@@ -100,6 +104,33 @@ export const WeBeAudioBridge = {
     if (!bridge) return noopSubscription;
     try {
       return bridge.addListener('onTimedMetadata', listener);
+    } catch {
+      return noopSubscription;
+    }
+  },
+
+  /** Media volume of the device from 0 to 1, or null when it is not available. */
+  getSystemVolume(): number | null {
+    try {
+      return getNativeBridge()?.getSystemVolume?.() ?? null;
+    } catch {
+      return null;
+    }
+  },
+
+  setSystemVolume(volume: number): void {
+    try {
+      getNativeBridge()?.setSystemVolume?.(volume);
+    } catch {
+      // The device refused the change: the listener keeps the real value.
+    }
+  },
+
+  addSystemVolumeListener(listener: (volume: number) => void): { remove: () => void } {
+    const bridge = getNativeBridge();
+    if (typeof bridge?.getSystemVolume !== 'function') return noopSubscription;
+    try {
+      return bridge.addListener('onSystemVolumeChange', ({ volume }) => listener(volume));
     } catch {
       return noopSubscription;
     }

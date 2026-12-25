@@ -39,6 +39,8 @@ struct CarPlayLiveTrackInfo {
 enum WeBeCarPlayParser {
   static let defaultStrapiBaseUrl = "https://api.webe.radio"
   static let liveHlsStreamUrl = "https://stream.webe.radio/hls/live.m3u8"
+  /// -10 dB: the stream is mastered louder than the episodes. Same as LIVE_GAIN in ExpoAudioEngine.ts.
+  static let liveGain: Float = 0.316
   static let icecastStatusUrl = "https://stream.webe.radio/status-json.xsl"
   static let itunesSearchUrl = "https://itunes.apple.com/search"
 
