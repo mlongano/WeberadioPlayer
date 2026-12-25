@@ -9,7 +9,6 @@ import { useIsFocused, useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
 
 import { useAppTheme } from '@/src/theme/themes';
-import Snowfall from '@/src/components/Snowfall';
 import AlbumArt from '@/src/components/AlbumArt';
 import TrackDetails from '@/src/components/TrackDetails';
 import Controls from '@/src/components/Controls';
@@ -199,7 +198,6 @@ export default function App(): React.JSX.Element {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.container}>
-      {theme.decoration === 'snow' && focused && !reduceMotion ? <Snowfall /> : null}
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.header}>
           <View style={{ flex: 1 }}>

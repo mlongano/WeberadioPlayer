@@ -5,6 +5,7 @@ import { View, type ColorValue } from 'react-native';
 import { useTheme } from 'react-native-paper';
 
 import MiniPlayer from '@/src/components/MiniPlayer';
+import SeasonalScreen from '@/src/components/SeasonalScreen';
 import { useClientOnlyValue } from '@/src/components/useClientOnlyValue';
 
 function tabIcon(name: React.ComponentProps<typeof Feather>['name']) {
@@ -29,6 +30,7 @@ export default function TabLayout() {
   return (
     <Tabs
       tabBar={renderTabBar}
+      screenLayout={({ children }) => <SeasonalScreen>{children}</SeasonalScreen>}
       screenOptions={{
         tabBarActiveTintColor: theme.colors.primary,
         tabBarInactiveTintColor: theme.colors.onSurfaceVariant,
