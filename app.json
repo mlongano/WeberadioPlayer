@@ -2,7 +2,7 @@
   "expo": {
     "name": "WeBeRadioApp",
     "slug": "webe-radio-app",
-    "version": "5.5.1",
+    "version": "5.6.0",
     "orientation": "default",
     "icon": "./app/assets/logo.png",
     "scheme": "webe",
@@ -13,7 +13,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "radio.webe.app",
-      "buildNumber": "2.7.0",
+      "buildNumber": "2.8.0",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "CFBundleDevelopmentRegion": "it",
@@ -27,8 +27,9 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./app/assets/logo.png",
-        "backgroundColor": "#ffffff"
+        "foregroundImage": "./app/assets/icon-android.png",
+        "monochromeImage": "./app/assets/icon-android-mono.png",
+        "backgroundColor": "#28334f"
       },
       "package": "radio.webe.app",
       "versionCode": 45,
@@ -87,9 +88,10 @@
       [
         "expo-splash-screen",
         {
-          "image": "./app/assets/logo.png",
+          "image": "./app/assets/splash/bars.png",
+          "imageWidth": 120,
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff"
+          "backgroundColor": "#28334f"
         }
       ],
       "./plugins/withIosPodDeploymentTarget.js",

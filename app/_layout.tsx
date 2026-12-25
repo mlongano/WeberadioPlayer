@@ -6,7 +6,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 
 import { Appearance, Platform, useColorScheme } from 'react-native';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Provider as PaperProvider } from 'react-native-paper';
 import { episodeFetchFirst, flattenEpisode } from '../src/api/fetch';
 import { audioManager } from '../src/services/AudioManager';
@@ -15,6 +15,7 @@ import { icecastMetadataService } from '../src/services/IcecastMetadataService';
 import { notificationService } from '../src/services/NotificationService';
 import { themePreferenceService } from '../src/services/ThemePreferenceService';
 import { useThemePreference } from '../src/hooks/useThemePreference';
+import Intro from '../src/components/Intro';
 import { getSystemTheme } from '../src/theme/themes';
 
 export {
@@ -117,13 +118,6 @@ export default function RootLayout() {
     if (error) throw error;
   }, [error]);
 
-  useEffect(() => {
-    if (loaded) {
-      SplashScreen.hideAsync();
-      //      SplashScreenExpo.hideAsync();
-    }
-  }, [loaded]);
-
   if (!loaded) {
     return null;
   }
@@ -131,7 +125,13 @@ export default function RootLayout() {
   return <RootLayoutNav />;
 }
 
+const hideSystemSplash = () => {
+  SplashScreen.hideAsync().catch(() => {});
+};
+
 function RootLayoutNav() {
+  const [introDone, setIntroDone] = useState(false);
+  const endIntro = useCallback(() => setIntroDone(true), []);
   const colorScheme = useColorScheme();
   const { theme: chosenTheme } = useThemePreference();
   const paperTheme = chosenTheme ?? getSystemTheme(colorScheme === 'dark');
@@ -192,6 +192,7 @@ function RootLayoutNav() {
           />
           <Stack.Screen name="+not-found" options={{ title: 'Not Found' }} />
         </Stack>
+        {introDone ? null : <Intro onReady={hideSystemSplash} onEnd={endIntro} />}
       </PaperProvider>
     </ThemeProvider>
   );
