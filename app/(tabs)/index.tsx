@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Image, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
-import { useTheme, Button, Text } from 'react-native-paper';
+import { Button, Text } from 'react-native-paper';
 import Feather from '@expo/vector-icons/Feather';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNotificationPreferences } from '@/src/hooks/useNotificationPreferences';
 import { useIsFocused, useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
 
+import { useAppTheme } from '@/src/theme/themes';
+import Snowfall from '@/src/components/Snowfall';
 import AlbumArt from '@/src/components/AlbumArt';
 import TrackDetails from '@/src/components/TrackDetails';
 import Controls from '@/src/components/Controls';
@@ -26,7 +29,7 @@ import { HeroConfig, SchoolQuery } from '@/src/api/types';
 import { extractInternalPostSlug } from '@/src/utils/articleHelpers';
 
 export default function App(): React.JSX.Element {
-  const theme = useTheme();
+  const theme = useAppTheme();
   const router = useRouter();
   const focused = useIsFocused();
   const { preferences } = useNotificationPreferences();
@@ -117,7 +120,7 @@ export default function App(): React.JSX.Element {
       paddingVertical: 13,
       paddingHorizontal: 12,
       borderRadius: 14,
-      backgroundColor: theme.dark ? '#32293f' : '#eee7fa',
+      backgroundColor: theme.colors.accentSurface,
       gap: 12,
       flexDirection: 'row',
       alignItems: 'center',
@@ -196,6 +199,7 @@ export default function App(): React.JSX.Element {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.container}>
+      {theme.decoration === 'snow' && focused && !reduceMotion ? <Snowfall /> : null}
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
@@ -204,6 +208,10 @@ export default function App(): React.JSX.Element {
           <TouchableOpacity style={styles.action} onPress={() => router.push('/notifications')}
             accessibilityRole="button" accessibilityLabel="Impostazioni notifiche">
             <Feather name="bell" size={22} color={preferences.enabled ? theme.colors.primary : theme.colors.onSurfaceVariant} />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.action} onPress={() => router.push('/appearance')}
+            accessibilityRole="button" accessibilityLabel="Aspetto dell'app">
+            <MaterialCommunityIcons name="palette-outline" size={23} color={theme.colors.onSurfaceVariant} />
           </TouchableOpacity>
           <TouchableOpacity style={styles.action} onPress={() => router.push('/about')}
             accessibilityRole="button" accessibilityLabel="Informazioni sull'app">

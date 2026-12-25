@@ -2,6 +2,7 @@ import React, { useCallback, useMemo } from 'react';
 import Markdown from 'react-native-markdown-display';
 import { Pressable, RefreshControlProps, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Text, useTheme } from 'react-native-paper';
+import { useAppTheme } from '../theme/themes';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import AlbumArt from './AlbumArt';
 import Controls from './Controls';
@@ -33,7 +34,7 @@ type ActionProps = {
 };
 
 function Action({ icon, label, accessibilityLabel, onPress, disabled, active }: ActionProps) {
-  const { colors, dark } = useTheme();
+  const { colors } = useAppTheme();
   const tint = disabled ? colors.onSurfaceDisabled : active ? colors.onPrimary : colors.primary;
   return (
     <Pressable
@@ -46,7 +47,7 @@ function Action({ icon, label, accessibilityLabel, onPress, disabled, active }: 
       hitSlop={4}
     >
       <View style={[styles.actionIcon, {
-        backgroundColor: active ? colors.primary : dark ? '#32293f' : '#eee7fa',
+        backgroundColor: active ? colors.primary : colors.accentSurface,
       }]}>
         <MaterialCommunityIcons name={icon} size={24} color={tint} />
       </View>

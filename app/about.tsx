@@ -447,6 +447,16 @@ const AboutScreen: React.FC = () => {
         Gestisci notifiche
       </Button>
 
+      <Button
+        mode="outlined"
+        icon="palette-outline"
+        style={styles.notificationsButton}
+        onPress={() => router.push('/appearance')}
+        accessibilityLabel="Scegli il tema dell'app"
+      >
+        Aspetto
+      </Button>
+
       <View style={styles.actionsRow}>
         <Button
           mode="contained-tonal"

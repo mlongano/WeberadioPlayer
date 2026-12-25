@@ -5,14 +5,17 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 
-import { useColorScheme } from 'react-native';
-import React, { useEffect, useMemo } from 'react';
-import { MD3DarkTheme, MD3LightTheme, Provider as PaperProvider } from 'react-native-paper';
+import { Appearance, Platform, useColorScheme } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Provider as PaperProvider } from 'react-native-paper';
 import { episodeFetchFirst, flattenEpisode } from '../src/api/fetch';
 import { audioManager } from '../src/services/AudioManager';
 import { episodeStorageService } from '../src/services/EpisodeStorageService';
 import { icecastMetadataService } from '../src/services/IcecastMetadataService';
 import { notificationService } from '../src/services/NotificationService';
+import { themePreferenceService } from '../src/services/ThemePreferenceService';
+import { useThemePreference } from '../src/hooks/useThemePreference';
+import { getSystemTheme } from '../src/theme/themes';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -29,9 +32,16 @@ SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const router = useRouter();
-  const [loaded, error] = useFonts({
+  const [fontsLoaded, error] = useFonts({
     ...FontAwesome.font,
   });
+  const [themeReady, setThemeReady] = useState(false);
+  // Keep the splash screen until the chosen theme is known, so the app never flashes another one.
+  const loaded = fontsLoaded && themeReady;
+
+  useEffect(() => {
+    void themePreferenceService.hydrate().then(() => setThemeReady(true));
+  }, []);
 
   useEffect(() => {
     audioManager.initialize().catch((err) => {
@@ -123,9 +133,16 @@ export default function RootLayout() {
 
 function RootLayoutNav() {
   const colorScheme = useColorScheme();
-  if (__DEV__) console.log('colorScheme: ', colorScheme);
-  const isDarkMode = colorScheme === 'dark';
-  const paperTheme = isDarkMode ? MD3DarkTheme : MD3LightTheme;
+  const { theme: chosenTheme } = useThemePreference();
+  const paperTheme = chosenTheme ?? getSystemTheme(colorScheme === 'dark');
+  const isDarkMode = paperTheme.dark;
+  const nativeScheme = !chosenTheme ? 'unspecified' : chosenTheme.dark ? 'dark' : 'light';
+
+  // Keyboards, dialogs and other native views follow the app theme too.
+  useEffect(() => {
+    if (Platform.OS !== 'web') Appearance.setColorScheme(nativeScheme);
+  }, [nativeScheme]);
+
   const navigationTheme = useMemo(() => {
     const baseTheme = isDarkMode ? DarkTheme : DefaultTheme;
     return {
@@ -160,6 +177,10 @@ function RootLayoutNav() {
           <Stack.Screen
             name="notifications"
             options={{ title: 'Notifiche', presentation: 'modal' }}
+          />
+          <Stack.Screen
+            name="appearance"
+            options={{ title: 'Aspetto', presentation: 'modal' }}
           />
           <Stack.Screen
             name="episode"
