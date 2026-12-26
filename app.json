@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "WeBeRadioApp",
+    "name": "WeBe Radio",
     "slug": "webe-radio-app",
     "version": "5.6.0",
     "orientation": "default",
@@ -11,9 +11,10 @@
       "**/*"
     ],
     "ios": {
+      "icon": "./app/assets/icon-ios.png",
       "supportsTablet": true,
       "bundleIdentifier": "radio.webe.app",
-      "buildNumber": "2.8.0",
+      "buildNumber": "2.8.1",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "CFBundleDevelopmentRegion": "it",
@@ -29,7 +30,8 @@
       "adaptiveIcon": {
         "foregroundImage": "./app/assets/icon-android.png",
         "monochromeImage": "./app/assets/icon-android-mono.png",
-        "backgroundColor": "#28334f"
+        "backgroundImage": "./app/assets/icon-android-background.png",
+        "backgroundColor": "#20457e"
       },
       "package": "radio.webe.app",
       "versionCode": 46,

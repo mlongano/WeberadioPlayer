@@ -1,7 +1,7 @@
 """Builds the launcher icons and the intro pieces from app/assets/logo.png (needs Pillow and NumPy)."""
 from pathlib import Path
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 ASSETS = Path(__file__).resolve().parent.parent / 'app' / 'assets'
 NAVY = (40, 51, 79)
@@ -47,20 +47,74 @@ cut((236, 296, 532, 384)).save(out / 'webe.png', optimize=True)
 for letter, (left, right) in zip(['r', 'a', 'd', 'i', 'o'], [(212, 282), (291, 358), (373, 440), (453, 474), (487, 556)]):
     cut((left, 401, right, 540)).save(out / f'{letter}.png', optimize=True)
 
-# Launchers may crop Android icons to a circle: only its 66/108 is always visible.
+# App icons: the logo with lighter colours and slightly thicker lines, readable at small sizes.
+WHITE = (255, 255, 255)
+SIDES = (146, 198, 246)  # headphones, away from the centre
+RADIO = (172, 211, 247)
+TOP, BOTTOM = (37, 85, 154), (26, 52, 98)
+WIDE = 1560
+
+
+def blend(first, second, amount):
+    amount = np.clip(amount, 0, 1)[..., None]
+    return np.array(first) * (1 - amount) + np.array(second) * amount
+
+
+def icon_art():
+    alpha = art.getchannel('A')
+    alpha = alpha.crop(alpha.point(lambda value: 255 * (value > 20)).getbbox())
+    alpha = alpha.resize((WIDE, round(alpha.height * WIDE / alpha.width)), Image.LANCZOS)
+    pad = 12
+    plain = Image.new('L', (alpha.width + 2 * pad, alpha.height + 2 * pad), 0)
+    plain.paste(alpha, (pad, pad))
+    thick = plain.filter(ImageFilter.MaxFilter(13))
+    y, x = np.mgrid[:plain.height, :plain.width]
+    u, v = (x - pad) / alpha.width, (y - pad) / alpha.height
+    webe = (v > .37) & (v < .64) & (u > .25) & (u < .75)
+    radio = (v > .64) & (u > .232) & (u < .772)
+    colour = blend(WHITE, SIDES, (np.abs(u - .5) * 2 - .12) / .75)
+    colour[radio] = blend((np.array(RADIO) + WHITE) / 2, RADIO, (v - .64) / .3)[radio]
+    colour[webe] = WHITE
+    # The small letters of "WeBe" would fill up if thickened.
+    opacity = np.where(webe, np.array(plain), np.array(thick))
+    return Image.fromarray(np.dstack([colour, opacity]).round().astype('uint8'), 'RGBA')
+
+
+def background(size, inset=0):
+    """Vertical gradient with a slight glow; launchers hide `inset` pixels on each side."""
+    y, x = np.mgrid[:size, :size]
+    u, v = ((axis - inset) / (size - 2 * inset) for axis in (x, y))
+    glow = 6 * np.exp(-(((u - .5) / .45) ** 2 + ((v - .2) / .4) ** 2))[..., None]
+    return Image.fromarray((blend(TOP, BOTTOM, v) + glow * (.6, .9, 1.2)).round().astype('uint8'), 'RGB')
+
+
+def centred(size, scale, cx, cy):
+    small = shaded.resize([round(side * scale) for side in shaded.size], Image.LANCZOS)
+    layer = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    layer.alpha_composite(small, (round(size / 2 - cx * scale), round(size / 2 - cy * scale)))
+    return layer
+
+
 CANVAS = 1024
-ys, xs = np.nonzero(np.array(art)[..., 3] > 20)
-cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
-radius = min(np.hypot(xs - cx, ys - y).max() for y in np.linspace(cy - 60, cy + 60, 61))
-cy = min(np.linspace(cy - 60, cy + 60, 61), key=lambda y: np.hypot(xs - cx, ys - y).max())
-scale = CANVAS * 33 / 108 / radius
-small = art.resize([round(side * scale) for side in art.size], Image.LANCZOS)
-icon = Image.new('RGBA', (CANVAS, CANVAS), (0, 0, 0, 0))
-icon.alpha_composite(small, (round(CANVAS / 2 - cx * scale), round(CANVAS / 2 - cy * scale)))
+shaded = icon_art()
+ys, xs = np.nonzero(np.array(shaded)[..., 3] > 20)
+cx, middle = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
+reach = {y: np.hypot(xs - cx, ys - y).max() for y in np.linspace(middle - 150, middle + 150, 61)}
+cy = min(reach, key=reach.get)
+
+# Launchers may crop Android icons to a circle: only its 66/108 is always visible.
+icon = centred(CANVAS, CANVAS * 33 / 108 / reach[cy], cx, cy)
 icon.save(ASSETS / 'icon-android.png', optimize=True)
-white = Image.new('RGBA', icon.size, (255, 255, 255, 0))
+background(CANVAS, CANVAS * 18 / 108).save(ASSETS / 'icon-android-background.png', optimize=True)
+white = Image.new('RGBA', icon.size, WHITE + (0,))
 white.putalpha(icon.getchannel('A'))
 white.save(ASSETS / 'icon-android-mono.png', optimize=True)
+
+# iOS rounds the corners by itself and wants no transparency.
+ios = background(CANVAS)
+layer = centred(CANVAS, CANVAS * .82 / WIDE, cx, middle)
+ios.paste(layer, mask=layer)
+ios.save(ASSETS / 'icon-ios.png', optimize=True)
 
 # First frame of the intro, shown by the system while the app loads. Keep in sync with Intro.tsx.
 UNIT = 8
