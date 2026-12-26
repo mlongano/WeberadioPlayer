@@ -93,6 +93,8 @@ class WeBeAudioBridgeModule : Module() {
 
     Function("setSystemVolume") { volume: Double -> systemVolume?.set(volume) }
 
+    Function("setSystemMuted") { muted: Boolean -> systemVolume?.setMuted(muted) }
+
     OnStartObserving(EVENT_SYSTEM_VOLUME) { systemVolume?.start() }
 
     OnStopObserving(EVENT_SYSTEM_VOLUME) { systemVolume?.stop() }

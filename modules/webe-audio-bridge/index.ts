@@ -28,6 +28,8 @@ interface NativeWeBeAudioBridge {
   getSystemVolume?(): number | null;
   /** Android only: Apple does not let apps set the volume. */
   setSystemVolume?(volume: number): void;
+  /** Android only. Returns the resulting volume. */
+  setSystemMuted?(muted: boolean): number | null;
   addListener<K extends keyof BridgeEvents>(
     eventName: K,
     listener: BridgeEvents[K]
@@ -123,6 +125,15 @@ export const WeBeAudioBridge = {
       getNativeBridge()?.setSystemVolume?.(volume);
     } catch {
       // The device refused the change: the listener keeps the real value.
+    }
+  },
+
+  /** Returns the resulting volume, 0 while muted. */
+  setSystemMuted(muted: boolean): number | null {
+    try {
+      return getNativeBridge()?.setSystemMuted?.(muted) ?? null;
+    } catch {
+      return null;
     }
   },
 

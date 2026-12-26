@@ -16,7 +16,7 @@ interface Props {
 /** Volume of the device: the same one the side buttons change. */
 export default function SystemVolumeControl({ playerVolume, setPlayerVolume }: Props) {
   const { colors } = useTheme();
-  const [volume, setVolume] = useSystemVolume();
+  const [volume, setVolume, setMuted] = useSystemVolume();
   const muted = playerVolume === 0;
   const previousVolume = useRef(volume);
 
@@ -28,7 +28,7 @@ export default function SystemVolumeControl({ playerVolume, setPlayerVolume }: P
   }, [volume, muted, setPlayerVolume]);
 
   if (volume === null) return <VolumeControl volume={playerVolume} setVolume={setPlayerVolume} />;
-  if (Platform.OS !== 'ios') return <VolumeControl volume={volume} setVolume={setVolume} />;
+  if (Platform.OS !== 'ios') return <VolumeControl volume={volume} setVolume={setVolume} setMuted={setMuted} />;
 
   return (
     <View style={styles.row}>

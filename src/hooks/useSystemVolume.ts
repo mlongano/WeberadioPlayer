@@ -7,7 +7,11 @@ import { WeBeAudioBridge } from '../../modules/webe-audio-bridge';
 const SETTLE_MS = 400;
 
 /** Media volume of the device from 0 to 1, or null when the app cannot read it (web, Expo Go). */
-export function useSystemVolume(): [number | null, (volume: number) => void] {
+export function useSystemVolume(): [
+  number | null,
+  (volume: number) => void,
+  (muted: boolean) => number | null,
+] {
   const [volume, setVolume] = useState(WeBeAudioBridge.getSystemVolume);
   const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -36,5 +40,11 @@ export function useSystemVolume(): [number | null, (volume: number) => void] {
     }, SETTLE_MS);
   }, []);
 
-  return [volume, change];
+  const setMuted = useCallback((muted: boolean) => {
+    const result = WeBeAudioBridge.setSystemMuted(muted);
+    if (result !== null) setVolume(result);
+    return result;
+  }, []);
+
+  return [volume, change, setMuted];
 }

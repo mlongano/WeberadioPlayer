@@ -15,6 +15,7 @@ jest.mock('../../../modules/webe-audio-bridge', () => ({
   WeBeAudioBridge: {
     getSystemVolume: jest.fn(),
     setSystemVolume: jest.fn(),
+    setSystemMuted: jest.fn(),
     addSystemVolumeListener: jest.fn(),
   },
 }));
@@ -65,6 +66,27 @@ describe('SystemVolumeControl', () => {
     expect(slider().props.value).toBe(0.5);
     act(() => jest.advanceTimersByTime(500));
     expect(slider().props.value).toBe(0.48);
+  });
+
+  it('uses the mute of the phone, and leaves zero when the slider was there', () => {
+    const press = (label: string) =>
+      act(() => screen.root.findByProps({ accessibilityLabel: label }).props.onPress());
+    bridge.getSystemVolume.mockReturnValue(0.4);
+    render();
+    bridge.setSystemMuted.mockReturnValue(0);
+    press('Silenzia');
+    expect(bridge.setSystemMuted).toHaveBeenLastCalledWith(true);
+    expect(slider().props.value).toBe(0);
+    bridge.setSystemMuted.mockReturnValue(0.4);
+    press('Riattiva audio');
+    expect(bridge.setSystemMuted).toHaveBeenLastCalledWith(false);
+    expect(slider().props.value).toBe(0.4);
+    expect(bridge.setSystemVolume).not.toHaveBeenCalled();
+
+    bridge.setSystemMuted.mockReturnValue(0);
+    press('Silenzia');
+    press('Riattiva audio');
+    expect(bridge.setSystemVolume).toHaveBeenLastCalledWith(0.4);
   });
 
   it('falls back to the player volume without the native module', () => {

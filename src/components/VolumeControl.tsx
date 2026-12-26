@@ -7,24 +7,34 @@ import Icon from '@expo/vector-icons/MaterialIcons';
 interface Props {
   volume: number;
   setVolume: (volume: number) => void;
+  /** Mute of the device, when it has one. Returns the resulting volume. */
+  setMuted?: (muted: boolean) => number | null;
 }
 
 export const getVolumeIcon = (volume: number) =>
   !volume ? 'volume-off' : volume < 0.5 ? 'volume-down' : 'volume-up';
 
-export default function VolumeControl({ volume, setVolume }: Props) {
+export default function VolumeControl({ volume, setVolume, setMuted }: Props) {
   const { colors } = useTheme();
   const lastAudible = useRef(0.5);
   useEffect(() => {
     if (volume > 0) lastAudible.current = volume;
   }, [volume]);
 
+  const toggleMute = () => {
+    const muting = volume > 0;
+    const result = setMuted?.(muting) ?? null;
+    if (muting && result !== 0) setVolume(0);
+    // Still silent when the slider had been dragged down to zero.
+    if (!muting && !result) setVolume(lastAudible.current);
+  };
+
   return (
     <View style={styles.row}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={volume ? 'Silenzia' : 'Riattiva audio'}
-        onPress={() => setVolume(volume ? 0 : lastAudible.current)}
+        onPress={toggleMute}
         style={styles.mute}
       >
         <Icon name={getVolumeIcon(volume)}

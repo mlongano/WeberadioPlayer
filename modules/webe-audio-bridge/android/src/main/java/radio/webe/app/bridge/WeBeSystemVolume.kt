@@ -10,6 +10,7 @@ import kotlin.math.roundToInt
 
 private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
 private const val STREAM_DEVICES_CHANGED_ACTION = "android.media.STREAM_DEVICES_CHANGED_ACTION"
+private const val STREAM_MUTE_CHANGED_ACTION = "android.media.STREAM_MUTE_CHANGED_ACTION"
 private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
 
 /** Reads, sets and watches the media volume of the phone, as a fraction from 0 to 1. */
@@ -38,6 +39,17 @@ class WeBeSystemVolume(private val context: Context, private val onChange: (Doub
     }
   }
 
+  /** Mutes like the system does, keeping the level to go back to. Returns the resulting volume. */
+  fun setMuted(muted: Boolean): Double? {
+    val direction = if (muted) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+    try {
+      audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0)
+    } catch (_: SecurityException) {
+      // Do Not Disturb can forbid the change.
+    }
+    return get()
+  }
+
   @Synchronized
   fun start() {
     if (receiver != null) return
@@ -47,7 +59,10 @@ class WeBeSystemVolume(private val context: Context, private val onChange: (Doub
         if (stream == AudioManager.STREAM_MUSIC) get()?.let(onChange)
       }
     }
-    val filter = IntentFilter(VOLUME_CHANGED_ACTION).apply { addAction(STREAM_DEVICES_CHANGED_ACTION) }
+    val filter = IntentFilter(VOLUME_CHANGED_ACTION).apply {
+      addAction(STREAM_MUTE_CHANGED_ACTION)
+      addAction(STREAM_DEVICES_CHANGED_ACTION)
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       context.registerReceiver(created, filter, Context.RECEIVER_NOT_EXPORTED)
     } else {
