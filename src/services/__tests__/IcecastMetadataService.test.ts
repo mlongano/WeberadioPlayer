@@ -601,9 +601,36 @@ describe('live track transitions', () => {
           : { results: [{ artworkUrl100: 'cover.jpg' }] },
     })) as unknown as jest.Mock;
     service.setNativeSyncMode(true);
+    await service.handleNativeTimedMetadata('Previous - Artist');
     await service.handleNativeTimedMetadata(raw);
     jest.advanceTimersByTime(10000);
     expect(await service.fetchNowPlaying()).toMatchObject({ durationSec: 566, startedAt: start });
+  });
+
+  it('shows cover and real progress of an episode when tuning in halfway through', async () => {
+    jest.useFakeTimers();
+    const start = Date.now();
+    const raw = 'Webe Radio - Good Morning School - 9 marzo 2026 -  -';
+    let serverReady = false;
+    global.fetch = jest.fn(async (url: string) => ({
+      ok: true,
+      json: async () => url.includes('status-json')
+        ? { icestats: { source: { title: raw } } }
+        : url.includes('metadata.webe.radio') && serverReady
+          ? {
+              title: 'Webe Radio', artist: 'Good Morning School',
+              startedAt: start - 1200000, durationSec: 2416, coverUrl: 'https://api.webe.radio/gms.png',
+            }
+          : { results: [] },
+    })) as unknown as jest.Mock;
+    service.setNativeSyncMode(true);
+    const first = await service.handleNativeTimedMetadata(raw);
+    expect(first?.startedAt).toBeUndefined();
+    serverReady = true;
+    jest.advanceTimersByTime(10000);
+    expect(await service.fetchNowPlaying()).toMatchObject({
+      durationSec: 2416, startedAt: start - 1200000 + 18000, coverUrl: 'https://api.webe.radio/gms.png',
+    });
   });
 
   it('publishes the new title before artwork loads and ignores late results for the previous song', async () => {

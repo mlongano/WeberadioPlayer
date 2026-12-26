@@ -84,12 +84,14 @@ class IcecastMetadataService {
     if (!trimmed || trimmed === 'WeBe Radio') {
       return null;
     }
+    // The first title only says what was already on air when the user tuned in.
+    const isTrackStart = this.hasNativeTrackInSession;
     this.hasNativeTrackInSession = true;
     if (trimmed === this.lastRawTitle && this.lastMetadata) {
       return this.lastMetadata;
     }
     return await this.processIcyMetadata(trimmed, this.lastMetadata?.listeners ?? 0, {
-      fromNativeTimedMetadata: true,
+      fromNativeTimedMetadata: isTrackStart,
     });
   }
 
@@ -118,7 +120,7 @@ class IcecastMetadataService {
   private async fetchServerTiming(
     title: string,
     artist: string
-  ): Promise<{ startedAt?: number; durationSec?: number } | null> {
+  ): Promise<{ startedAt?: number; durationSec?: number; coverUrl?: string } | null> {
     try {
       const url = Config.WEBE_METADATA_URL;
       if (!url) {
@@ -134,6 +136,7 @@ class IcecastMetadataService {
         startedAt?: unknown;
         durationSec?: unknown;
         serverNow?: unknown;
+        coverUrl?: unknown;
       };
       const remoteTitle =
         typeof data?.title === 'string' ? data.title.trim().toLowerCase() : '';
@@ -155,8 +158,13 @@ class IcecastMetadataService {
           ? Math.round(data.durationSec)
           : undefined;
 
+      const cover =
+        typeof data.coverUrl === 'string' && !isDefaultCoverUrl(data.coverUrl)
+          ? { coverUrl: data.coverUrl }
+          : {};
+
       if (!rawStartedAt) {
-        return rawDurationSec ? { durationSec: rawDurationSec } : null;
+        return rawDurationSec ? { durationSec: rawDurationSec, ...cover } : null;
       }
 
       const now = Date.now();
@@ -173,6 +181,7 @@ class IcecastMetadataService {
       return {
         startedAt: adjustedStartedAt > 0 ? adjustedStartedAt : undefined,
         ...(rawDurationSec ? { durationSec: rawDurationSec } : {}),
+        ...cover,
       };
     } catch (error) {
       if (__DEV__) console.log('Metadata server timing fetch error:', error);
@@ -271,7 +280,7 @@ class IcecastMetadataService {
       artist: parsed.artist || '',
       album: parsed.album || '',
       year: parsed.year || '',
-      coverUrl: trackInfo?.coverUrl || DEFAULT_COVER_URL,
+      coverUrl: trackInfo?.coverUrl || serverTiming?.coverUrl || DEFAULT_COVER_URL,
       listeners: current?.listeners ?? listeners,
       ...(hasValidTiming
         ? { startedAt: resolvedStartedAt, durationSec: resolvedDurationSec }
@@ -287,10 +296,13 @@ class IcecastMetadataService {
   }
 
   // Icecast can announce a track before the timing endpoint has switched.
-  // Retry only incomplete timing, without repeating artwork searches.
+  // Retry only what is missing, without repeating artwork searches. The server also knows the
+  // cover of our own episodes, which music archives do not have.
   private async refreshTiming(): Promise<void> {
     const current = this.lastMetadata;
-    if (!current || (current.startedAt && current.durationSec)) return;
+    if (!current) return;
+    const hasTiming = Boolean(current.startedAt && current.durationSec);
+    if (hasTiming && !isDefaultCoverUrl(current.coverUrl)) return;
     if (Date.now() - this.timingCheckedAt < 5000) return;
     this.timingCheckedAt = Date.now();
     const revision = this.trackRevision;
@@ -299,8 +311,13 @@ class IcecastMetadataService {
     const key = `${current.title}-${current.artist}`.toLowerCase();
     const durationSec = timing.durationSec ?? this.trackInfoCache.get(key)?.durationSec;
     const startedAt = this.nativeStartedAt ?? timing.startedAt;
-    if (!startedAt || !durationSec) return;
-    this.lastMetadata = { ...this.lastMetadata, startedAt, durationSec };
+    const newTiming = !hasTiming && startedAt && durationSec ? { startedAt, durationSec } : null;
+    const newCover =
+      isDefaultCoverUrl(this.lastMetadata.coverUrl) && timing.coverUrl
+        ? { coverUrl: timing.coverUrl }
+        : null;
+    if (!newTiming && !newCover) return;
+    this.lastMetadata = { ...this.lastMetadata, ...newTiming, ...newCover };
     this.notifyListeners(this.lastMetadata);
   }
 
