@@ -1,10 +1,12 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { WeBeAudioBridge } from '../../../modules/webe-audio-bridge';
 import SystemVolumeControl from '../SystemVolumeControl';
 
 jest.mock('@expo/vector-icons/MaterialIcons', () => 'Icon');
 jest.mock('@react-native-community/slider', () => 'Slider');
+jest.mock('../AppleVolumeSlider', () => 'AppleVolumeSlider');
 jest.mock('react-native/Libraries/Utilities/Platform', () => ({
   __esModule: true,
   default: { OS: 'android', select: (options: Record<string, unknown>) => options.android ?? options.default },
@@ -72,5 +74,36 @@ describe('SystemVolumeControl', () => {
     slider().props.onValueChange(0.3);
     expect(setPlayerVolume).toHaveBeenCalledWith(0.3);
     expect(bridge.setSystemVolume).not.toHaveBeenCalled();
+  });
+
+  describe('on iOS, where apps cannot set the device volume', () => {
+    const control = (playerVolume: number) => (
+      <SystemVolumeControl playerVolume={playerVolume} setPlayerVolume={setPlayerVolume} />
+    );
+    beforeEach(() => {
+      Platform.OS = 'ios';
+      bridge.getSystemVolume.mockReturnValue(0.4);
+      act(() => { screen = create(control(1)); });
+    });
+    afterEach(() => { Platform.OS = 'android'; });
+
+    it('mutes and unmutes the player from the icon', () => {
+      act(() => screen.root.findByProps({ accessibilityLabel: 'Silenzia' }).props.onPress());
+      expect(setPlayerVolume).toHaveBeenLastCalledWith(0);
+      act(() => screen.update(control(0)));
+      act(() => screen.root.findByProps({ accessibilityLabel: 'Riattiva audio' }).props.onPress());
+      expect(setPlayerVolume).toHaveBeenLastCalledWith(1);
+      expect(bridge.setSystemVolume).not.toHaveBeenCalled();
+    });
+
+    it('unmutes when the device volume goes up, not down', () => {
+      act(() => screen.update(control(0)));
+      bridge.getSystemVolume.mockReturnValue(0.3);
+      act(() => notify());
+      expect(setPlayerVolume).not.toHaveBeenCalled();
+      bridge.getSystemVolume.mockReturnValue(0.4);
+      act(() => notify());
+      expect(setPlayerVolume).toHaveBeenLastCalledWith(1);
+    });
   });
 });

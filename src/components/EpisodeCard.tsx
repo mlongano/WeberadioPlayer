@@ -7,6 +7,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import AlbumArt from './AlbumArt';
 import Controls from './Controls';
 import SeekBar from './SeekBar';
+import SystemVolumeControl from './SystemVolumeControl';
 import TrackDetails from './TrackDetails';
 import { EpisodeCardProps } from '@/types';
 import type { AudioSource } from '@/src/services/AudioManager';
@@ -79,6 +80,8 @@ export default function EpisodeCard({
     playPodcast,
     stop,
     seekTo,
+    volume,
+    setVolume,
   } = useRadioPlayer();
   const theme = useTheme();
   const { colors } = theme;
@@ -202,6 +205,7 @@ export default function EpisodeCard({
           Riprende da {resumeAt}
         </Text>
       ) : null}
+      <SystemVolumeControl playerVolume={volume} setPlayerVolume={setVolume} />
 
       <View style={styles.actions}>
         <Action
