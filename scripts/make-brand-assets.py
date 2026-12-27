@@ -116,6 +116,11 @@ layer = centred(CANVAS, CANVAS * .82 / WIDE, cx, middle)
 ios.paste(layer, mask=layer)
 ios.save(ASSETS / 'icon-ios.png', optimize=True)
 
+# Google Play page: uploaded by hand in the Play Console, which rounds the corners.
+store = ASSETS.parent.parent / 'store-assets'
+store.mkdir(exist_ok=True)
+ios.resize((512, 512), Image.LANCZOS).convert('RGBA').save(store / 'play-icon-512.png', optimize=True)
+
 # First frame of the intro, shown by the system while the app loads. Keep in sync with Intro.tsx.
 UNIT = 8
 bars = Image.new('RGBA', (100 * UNIT, 100 * UNIT), (0, 0, 0, 0))
