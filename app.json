@@ -82,7 +82,8 @@
       [
         "expo-notifications",
         {
-          "color": "#6750a4",
+          "icon": "./app/assets/icon-notification.png",
+          "color": "#26579d",
           "defaultChannel": "weberadio-default",
           "mode": "production"
         }

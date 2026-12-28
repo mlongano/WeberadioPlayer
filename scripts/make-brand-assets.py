@@ -121,6 +121,29 @@ store = ASSETS.parent.parent / 'store-assets'
 store.mkdir(exist_ok=True)
 ios.resize((512, 512), Image.LANCZOS).convert('RGBA').save(store / 'play-icon-512.png', optimize=True)
 
+# Android notifications use only the shape, about 24 px wide: the headphones of the logo, redrawn with larger waves.
+GRID, FINE = 24, 80
+mark = Image.new('L', (GRID * FINE, GRID * FINE), 0)
+draw = ImageDraw.Draw(mark)
+HALF = GRID * FINE // 2
+for (rx, top), fill in (((11.4, 3.4), 255), ((10.2, 5.4), 0)):
+    draw.ellipse([(12 - rx) * FINE, top * FINE, (12 + rx) * FINE, (27.6 - top) * FINE], fill=fill)
+draw.rectangle([0, 13.8 * FINE, GRID * FINE, GRID * FINE], fill=0)
+WAVE = [(1.2, 13.6), (1.1, 16.9), (3.3, 16.9), (4, 12.8), (5.1, 20.2), (6.2, 12.8), (7.3, 20.2), (8.4, 12.8)]
+points = [(x * FINE, y * FINE) for x, y in WAVE]
+draw.line(points, fill=255, width=round(1.15 * FINE), joint='curve')
+for x, y in points:
+    draw.circle((x, y), .575 * FINE, fill=255)
+left = mark.crop((0, 0, HALF, GRID * FINE))
+mark.paste(left.transpose(Image.Transpose.FLIP_LEFT_RIGHT), (HALF, 0))
+mark = mark.resize((96, 96), Image.LANCZOS)
+notification = Image.new('RGBA', mark.size, WHITE + (0,))
+notification.putalpha(mark)
+notification.save(ASSETS / 'icon-notification.png', optimize=True)
+# expo-audio always shows Media3's play symbol while playing: a drawable of the app with the same name replaces it.
+for name in ('ic_auto_notification', 'media3_icon_circular_play'):
+    notification.save(ASSETS.parent.parent / 'plugins' / 'android-auto' / 'drawable' / f'{name}.png', optimize=True)
+
 # First frame of the intro, shown by the system while the app loads. Keep in sync with Intro.tsx.
 UNIT = 8
 bars = Image.new('RGBA', (100 * UNIT, 100 * UNIT), (0, 0, 0, 0))
