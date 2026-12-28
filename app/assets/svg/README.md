@@ -34,7 +34,7 @@ Rapporto con lo sfondo nel punto peggiore, calcolato con la formula WCAG. Le sog
 |---|---|---|
 | Cuffie | 2,5 | 4,7 |
 | "RADIO" | 6,7 | 6,6 |
-| "WeBe" | – | 8,5 |
+| "WeBe" | 12,4 | 8,5 |
 
 ## I file
 
