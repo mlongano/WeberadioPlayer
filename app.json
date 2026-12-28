@@ -11,10 +11,14 @@
       "**/*"
     ],
     "ios": {
-      "icon": "./app/assets/icon-ios.png",
+      "icon": {
+        "light": "./app/assets/icon-ios.png",
+        "dark": "./app/assets/icon-ios-dark.png",
+        "tinted": "./app/assets/icon-ios-tinted.png"
+      },
       "supportsTablet": true,
       "bundleIdentifier": "radio.webe.app",
-      "buildNumber": "2.8.1",
+      "buildNumber": "2.8.2",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "CFBundleDevelopmentRegion": "it",

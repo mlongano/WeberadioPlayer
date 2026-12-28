@@ -61,23 +61,48 @@ def blend(first, second, amount):
 
 
 def icon_art():
-    alpha = art.getchannel('A')
-    alpha = alpha.crop(alpha.point(lambda value: 255 * (value > 20)).getbbox())
-    alpha = alpha.resize((WIDE, round(alpha.height * WIDE / alpha.width)), Image.LANCZOS)
+    """The logo for small sizes: a round headband with straight sides, like real headphones, and a larger "WeBe"."""
+    raise_by = 50  # rows added above the artwork for the taller headband
+    width, height = art.size
+    scale = WIDE / width
+    source = art.getchannel('A')
+
+    # Kept from the logo: waves, RADIO and the ends of the headband (rows measured in the artwork).
+    mask = Image.new('L', art.size, 0)
+    keep = ImageDraw.Draw(mask)
+    keep.rectangle((40, 262, width - 41, height), fill=255)
+    keep.rectangle((0, 330, width, height), fill=255)
+    lower = Image.composite(source, Image.new('L', art.size, 0), mask)
+    big = Image.new('L', (WIDE, round((height + raise_by) * scale)), 0)
+    big.paste(lower.resize((WIDE, round(height * scale)), Image.LANCZOS), (0, round(raise_by * scale)))
+
+    y, x = np.mgrid[:big.height, :WIDE]
+    x, y = np.abs(x / scale - width / 2), y / scale - raise_by
+
+    def dome(half_width, rise, spring=278):
+        return (x / half_width) ** 2 + (np.minimum(y - spring, 0) / rise) ** 2 <= 1
+
+    band = dome(320, 320) & ~dome(306.5, 284) & (y < 336)
+    big = Image.fromarray(np.maximum(np.array(big), band * np.uint8(255)))
+
     pad = 12
-    plain = Image.new('L', (alpha.width + 2 * pad, alpha.height + 2 * pad), 0)
-    plain.paste(alpha, (pad, pad))
-    thick = plain.filter(ImageFilter.MaxFilter(13))
+    plain = Image.new('L', (WIDE + 2 * pad, big.height + 2 * pad), 0)
+    plain.paste(big, (pad, pad))
+    opacity = np.array(plain.filter(ImageFilter.MaxFilter(13)))
     y, x = np.mgrid[:plain.height, :plain.width]
-    u, v = (x - pad) / alpha.width, (y - pad) / alpha.height
-    webe = (v > .37) & (v < .64) & (u > .25) & (u < .75)
+    u, v = (x - pad) / WIDE, ((y - pad) / scale - raise_by - 4) / 405
     radio = (v > .64) & (u > .232) & (u < .772)
     colour = blend(WHITE, SIDES, (np.abs(u - .5) * 2 - .12) / .75)
     colour[radio] = blend((np.array(RADIO) + WHITE) / 2, RADIO, (v - .64) / .3)[radio]
-    colour[webe] = WHITE
-    # The small letters of "WeBe" would fill up if thickened.
-    opacity = np.where(webe, np.array(plain), np.array(thick))
-    return Image.fromarray(np.dstack([colour, opacity]).round().astype('uint8'), 'RGBA')
+    result = Image.fromarray(np.dstack([colour, opacity]).round().astype('uint8'), 'RGBA')
+
+    # The small letters of "WeBe" would fill up if thickened: they are only enlarged.
+    webe = source.crop((176, 165, 472, 253))
+    webe = webe.resize([round(side * scale * 1.12) for side in webe.size], Image.LANCZOS)
+    layer = Image.new('RGBA', webe.size, WHITE + (0,))
+    layer.putalpha(webe)
+    result.alpha_composite(layer, ((result.width - webe.width) // 2, pad + round((raise_by + 253) * scale) - webe.height))
+    return result
 
 
 def background(size, inset=0):
@@ -115,6 +140,11 @@ ios = background(CANVAS)
 layer = centred(CANVAS, CANVAS * .82 / WIDE, cx, middle)
 ios.paste(layer, mask=layer)
 ios.save(ASSETS / 'icon-ios.png', optimize=True)
+# Dark and tinted home screens: iOS adds its own background, and its own colour to the grey one.
+layer.save(ASSETS / 'icon-ios-dark.png', optimize=True)
+tinted = Image.new('RGB', layer.size)
+tinted.paste(layer.convert('LA').convert('RGB'), mask=layer)
+tinted.save(ASSETS / 'icon-ios-tinted.png', optimize=True)
 
 # Google Play page: uploaded by hand in the Play Console, which rounds the corners.
 store = ASSETS.parent.parent / 'store-assets'
@@ -126,7 +156,7 @@ GRID, FINE = 24, 80
 mark = Image.new('L', (GRID * FINE, GRID * FINE), 0)
 draw = ImageDraw.Draw(mark)
 HALF = GRID * FINE // 2
-for (rx, top), fill in (((11.4, 3.4), 255), ((10.2, 5.4), 0)):
+for (rx, top), fill in (((11.4, 2.4), 255), ((10.2, 4.4), 0)):
     draw.ellipse([(12 - rx) * FINE, top * FINE, (12 + rx) * FINE, (27.6 - top) * FINE], fill=fill)
 draw.rectangle([0, 13.8 * FINE, GRID * FINE, GRID * FINE], fill=0)
 WAVE = [(1.2, 13.6), (1.1, 16.9), (3.3, 16.9), (4, 12.8), (5.1, 20.2), (6.2, 12.8), (7.3, 20.2), (8.4, 12.8)]
